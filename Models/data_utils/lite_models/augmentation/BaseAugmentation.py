@@ -68,6 +68,18 @@ class BaseAugmentation(ABC):
             return image, gt
         
 
+        manual_crop_cfg = self.cfg.get("frame_crop", {}) or {}
+        if bool(manual_crop_cfg.get("enabled", False)):
+            top_px = int(manual_crop_cfg.get("top_px", 0))
+            bottom_px = int(manual_crop_cfg.get("bottom_px", 0))
+            h = int(image.shape[0])
+            start = max(0, min(top_px, h))
+            end = max(start + 1, h - max(0, bottom_px))
+            image = image[start:end]
+            if gt is not None:
+                gt = gt[start:end]
+            return image, gt
+
         p = (path or "").lower()
         cut_bottom = None
         cut_top = None

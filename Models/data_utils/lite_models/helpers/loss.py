@@ -155,15 +155,15 @@ class LanesLoss(nn.Module):
         if self.downsample_factor > 1:
             gt = self._downsample_gt(gt, factor=self.downsample_factor)
 
-        seg_loss  = self.bce(pred, gt)
-        edge_loss = self._multi_scale_edge_loss(pred, gt)
-        return seg_loss + edge_loss
+        # seg_loss  = self.bce(pred, gt)
+        # edge_loss = self._multi_scale_edge_loss(pred, gt)
+        # return seg_loss + edge_loss
 
-        # focal_loss = self.focal(pred, gt)
-        # pred_probs = torch.sigmoid(pred) # Prediction logits to [0,1]
-        # dice_loss = self.dice(pred_probs, gt)
-        # edge_loss = self._multi_scale_edge_loss(pred_probs, gt)
-        # return focal_loss + dice_loss + (0.5 * edge_loss) # Combined loss
+        focal_loss = self.focal(pred, gt)
+        pred_probs = torch.sigmoid(pred) # Prediction logits to [0,1]
+        dice_loss = self.dice(pred_probs, gt)
+        edge_loss = self._multi_scale_edge_loss(pred, gt)
+        return focal_loss + dice_loss + (0.5 * edge_loss) # Combined loss
 
     def _downsample_gt(self, gt, factor=4):
         """

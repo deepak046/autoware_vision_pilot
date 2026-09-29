@@ -101,6 +101,8 @@ class LiteTrainerBase(ABC):
                 freeze_decoder=self.decoder_cfg.get("freeze_decoder", False),
                 encoder_depth=self.backbone_cfg.get("encoder_depth", 5),
                 aux_params=self.network_cfg.get("aux_params", None),
+                aux_head_source=self.network_cfg.get("aux_head_source", "decoder"),
+                return_aux_logits=self.network_cfg.get("return_aux_logits", False),
                 bottleneck=self.bottleneck_cfg.get("type", "none"),
                 encoder_partial_load=self.backbone_cfg.get("encoder_partial_load", False),
                 encoder_partial_depth=self.backbone_cfg.get("encoder_partial_depth", 4),

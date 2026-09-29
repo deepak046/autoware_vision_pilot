@@ -54,7 +54,7 @@ LANE_CLASSES_3 = [
     "other_lanes",
 ]
 
-ACTIVE_LANE_CLASSES = list(LANE_CLASSES_9)
+ACTIVE_LANE_CLASSES = list(LANE_CLASSES_8)
 ACTIVE_LANE_CLASS_TO_ID = {name: idx for idx, name in enumerate(ACTIVE_LANE_CLASSES)}
 
 # BGR debug colors (keys match exact JSON label strings in LANE_CLASSES).
@@ -1065,8 +1065,9 @@ def main():
                         help="Split strategy: session=legacy whole-session split, stratified=class-balanced image-level split")
     parser.add_argument("--include-stop-lines", action="store_true", default=False,
                         help="Include stop_line annotations")
-    parser.add_argument("--class-mode", type=int, choices=[3, 9], default=9,
-                        help="Lane class mode: 9=full lane taxonomy (default), 3=egoleft/egoright/other_lanes")
+    parser.add_argument("--class-mode", type=int, choices=[3, 8, 9], default=8,
+                        help="Lane class mode: 8=legacy taxonomy without Occluded_curb_lines (default), "
+                             "9=full taxonomy with Occluded_curb_lines, 3=egoleft/egoright/other_lanes")
     args = parser.parse_args()
 
     global NUM_LANES, HALF_LANES, LANE_DRAW_WIDTH, SKIP_LABELS

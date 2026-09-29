@@ -19,7 +19,11 @@ dataset:
 
   #augmentations settings for all datasets
   augmentations:
-    remove_car_hood: true # removes top by 160px and bottom by 120px (1080 → 800), then resized to 800x320
+    remove_car_hood: true # dataset-aware crop fallback
+    frame_crop:
+      enabled: true
+      top_px: 160      # crop sky
+      bottom_px: 120   # crop car hood
     output_channels: 9
     normalize:
       enabled: true
@@ -28,16 +32,28 @@ dataset:
 
     rescaling:
       enabled: true
-      mode: "fixed_resize"    # fixed_resize | random_crop
+      mode: "random_crop"    # fixed_resize | random_crop
 
       #for random cropping
-      scale_range: [1.0, 1.0]   # min and max scale for random cropping
+      scale_range: [0.9, 1.2]   # min and max scale for random cropping
 
       width: 800
       height: 416
 
     # Horizontal flip
     flip_prob: 0.5
+
+    affine_aug:
+      enabled: true
+      scale_range: [0.95, 1.05]        # random scale
+      translate_percent: [0.05, 0.03]  # x/y translation
+      rotate_deg: [-4.0, 4.0]          # small rotation
+      prob: 0.6
+
+    perspective_aug:
+      enabled: true
+      distortion_scale: 0.02
+      prob: 0.25
 
     # Optional random grid shuffle
     random_grid_shuffle:
@@ -59,6 +75,18 @@ dataset:
       to_gray_prob: 0.1 # Keep low
       p_channel_shuffle: 0.0 # Disabled
 
+    weather_aug:
+      enabled: true
+      prob: 0.1     # OneOf(Fog/Rain/SunFlare/Shadow)
+
+    blur_aug:
+      enabled: true
+      prob: 0.1     # OneOf(MotionBlur/GaussianBlur/GaussNoise)
+
+    compression_aug:
+      enabled: true
+      prob: 0.1
+
     # Noise settings
     noise:
       profile: "moderate"   # none | moderate | heavy | roadwork
@@ -67,11 +95,11 @@ dataset:
 
 dataloader:
   batch_size: 8             # how many samples per optimization step
-  num_workers: 2            # how many workers for data loading
+  num_workers: 16            # how many workers for data loading
   pin_memory: true          # pin memory for dataloader
   persistent_workers: false  # keep workers alive between epochs
   drop_last: true           # drop last incomplete batch
-  prefetch_factor: 2        # number of batches to prefetch
+  prefetch_factor: 16        # number of batches to prefetch
   shuffle_train: true       # shuffle training data (random order, but complete every sample before epoch)
   shuffle_val: false        # do not shuffle validation data
   weighted_sampler:
@@ -86,9 +114,9 @@ dataloader:
       double_white_lines: 1.3
       double_yellow_lines: 1.3
       curb_line: 1.4
-      stop_line: 4.0
-      invisible_line: 7.0
-      Occluded_curb_lines: 15.0
+      stop_line: 2.0
+      invisible_line: 4.0
+      Occluded_curb_lines: 8.0
 
 training:
   mode: "epoch"        # "epoch" or "steps" 
@@ -137,6 +165,8 @@ network:
   #   dropout: 0.1
   #   pooling: "avg"    # "avg" | "max"
   #   activation: "relu"    # "relu" | "elu" | "leaky_relu" | "tanh" | "sigmoid" | "none"
+  # aux_head_source: "decoder"    # "decoder" | "encoder"
+  # return_aux_logits: true       # if true, model returns (seg_logits, cls_logits)
   #load a pretrained model to use as backbone (also as decoder if specified)
   # pretrained_model_path: "/home/new_user/qtpie/lane_detection/autoware_vision_pilot/runs/training/EgoLanesLite_8class_no_crop/complete_unet_med-att_fsc_batch8_sigmoid_0.5_cross/checkpoints/best.pth"
 

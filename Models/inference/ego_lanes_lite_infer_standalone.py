@@ -69,6 +69,17 @@ LANE_CLASS_NAMES_8 = [
     "stop_line",
     "invisible_line",
 ]
+LANE_CLASS_NAMES_9 = [
+    "continuous_white_line",
+    "continuous_yellow_line",
+    "dashed_white_line",
+    "double_white_lines",
+    "double_yellow_lines",
+    "curb_line",
+    "stop_line",
+    "invisible_line",
+    "Occluded_curb_lines",
+]
 LANE_CLASS_COLORS_RGB_8 = [
     # Brighter, high-contrast palette for inference overlays.
     (0, 128, 255),  # bright blue
@@ -79,6 +90,18 @@ LANE_CLASS_COLORS_RGB_8 = [
     (255, 165, 0),    # orange
     (255, 0, 0),      # red
     (255, 255, 255),    # white
+]
+LANE_CLASS_COLORS_RGB_9 = [
+    # Colors aligned to CurveLanes 9-class taxonomy in convert_labelme_to_curvelanes.py
+    (0, 128, 255),  # bright blue
+    (0, 255, 255),    # cyan
+    (255, 255, 0),    # yellow
+    (255, 0, 255),    # magenta
+    (0, 255, 0),      # green
+    (255, 165, 0),    # orange
+    (255, 0, 0),      # red
+    (255, 255, 255),    # white
+    (0, 0, 128),        # deep navy blue - mutually exclusive color for 9th class
 ]
 
 # ============================================================
@@ -237,6 +260,7 @@ def draw_lane_lines_from_dict(
     out = canvas_rgb.copy()
 
     color_map = {name: LANE_CLASS_COLORS_RGB_8[i] for i, name in enumerate(LANE_CLASS_NAMES_8)}
+    color_map.update({name: LANE_CLASS_COLORS_RGB_9[i] for i, name in enumerate(LANE_CLASS_NAMES_9)})
     color_map.update({
         "egoleft": LANE_COLORS_RGB_3CLASS["egoleft"],
         "egoright": LANE_COLORS_RGB_3CLASS["egoright"],
@@ -281,7 +305,10 @@ def draw_lane_polylines(
     out = canvas_rgb.copy()
     c = int(mask_hwc.shape[2])
 
-    if c == 8:
+    if c == 9:
+        colors = LANE_CLASS_COLORS_RGB_9
+        names = LANE_CLASS_NAMES_9
+    elif c == 8:
         colors = LANE_CLASS_COLORS_RGB_8
         names = LANE_CLASS_NAMES_8
     elif c == 3:
@@ -318,9 +345,34 @@ def apply_lane_colors_8class(canvas: np.ndarray, mask_hwc: np.ndarray) -> np.nda
     return out
 
 
+def apply_lane_colors_9class(canvas: np.ndarray, mask_hwc: np.ndarray) -> np.ndarray:
+    out = canvas.copy()
+    for c in range(min(9, mask_hwc.shape[2])):
+        ys, xs = np.where(mask_hwc[..., c])
+        out[ys, xs, :] = LANE_CLASS_COLORS_RGB_9[c]
+    return out
+
+
+def apply_lane_colors(canvas: np.ndarray, mask_hwc: np.ndarray) -> np.ndarray:
+    num_classes = int(mask_hwc.shape[2])
+    if num_classes == 3:
+        return apply_lane_colors_3class(canvas, mask_hwc)
+    if num_classes == 8:
+        return apply_lane_colors_8class(canvas, mask_hwc)
+    if num_classes == 9:
+        return apply_lane_colors_9class(canvas, mask_hwc)
+    out = canvas.copy()
+    for c in range(num_classes):
+        ys, xs = np.where(mask_hwc[..., c])
+        out[ys, xs, :] = (255, 255, 255)
+    return out
+
+
 def get_class_names(num_classes: int) -> List[str]:
     if num_classes == 3:
         return ["egoleft", "egoright", "other"]
+    if num_classes == 9:
+        return LANE_CLASS_NAMES_9
     if num_classes == 8:
         return LANE_CLASS_NAMES_8
     return [f"class_{i}" for i in range(num_classes)]
@@ -364,9 +416,9 @@ def visualize_prediction(
     mask = logits_to_mask(logits_chw, threshold)
     C = logits_chw.shape[0]
 
-    if C in (3, 8):
+    if C in (3, 8, 9):
         if render == "mask":
-            colored = apply_lane_colors_3class(base_img, mask) if C == 3 else apply_lane_colors_8class(base_img, mask)
+            colored = apply_lane_colors(base_img, mask)
         elif render == "lines":
             colored = draw_lane_polylines(
                 base_img,
@@ -375,7 +427,7 @@ def visualize_prediction(
                 poly_degree=lane_poly_degree,
             )
         elif render == "both":
-            mask_colored = apply_lane_colors_3class(base_img, mask) if C == 3 else apply_lane_colors_8class(base_img, mask)
+            mask_colored = apply_lane_colors(base_img, mask)
             colored = draw_lane_polylines(
                 mask_colored,
                 mask,
@@ -449,6 +501,8 @@ def infer_logits_chw(session_backend: str, session_obj: Any, input_array: np.nda
     with torch.no_grad():
         inp = torch.from_numpy(input_array).to(torch_device)
         out = model(inp)
+        if isinstance(out, tuple):
+            out = out[0]
         if not isinstance(out, torch.Tensor):
             raise RuntimeError(f"TorchScript model output must be a Tensor, got: {type(out)}")
         return out.detach().cpu().numpy()[0]  # [C, H, W]
@@ -692,7 +746,7 @@ def run_inference_video(
             if render == "mask":
                 if target_w != width or target_h != height:
                     mask_out = resize_mask_hwc(mask_hwc, target_h, target_w)
-                    colored_out = apply_lane_colors_3class(base_img_out, mask_out) if mask_out.shape[2] == 3 else apply_lane_colors_8class(base_img_out, mask_out)
+                    colored_out = apply_lane_colors(base_img_out, mask_out)
                     overlay_out = cv2.addWeighted(colored_out, 0.5, base_img_out, 0.5, 0)
                 else:
                     overlay_out = overlay
@@ -701,9 +755,9 @@ def run_inference_video(
             else:  # both
                 if target_w != width or target_h != height:
                     mask_out = resize_mask_hwc(mask_hwc, target_h, target_w)
-                    mask_colored = apply_lane_colors_3class(base_img_out, mask_out) if mask_out.shape[2] == 3 else apply_lane_colors_8class(base_img_out, mask_out)
+                    mask_colored = apply_lane_colors(base_img_out, mask_out)
                 else:
-                    mask_colored = apply_lane_colors_3class(base_img_out, mask_hwc) if mask_hwc.shape[2] == 3 else apply_lane_colors_8class(base_img_out, mask_hwc)
+                    mask_colored = apply_lane_colors(base_img_out, mask_hwc)
                 overlay_out = draw_lane_lines_from_dict(mask_colored, lane_lines_out, thickness=3)
                 overlay_out = cv2.addWeighted(overlay_out, 0.5, base_img_out, 0.5, 0)
 

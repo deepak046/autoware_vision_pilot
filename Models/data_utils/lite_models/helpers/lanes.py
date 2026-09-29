@@ -388,12 +388,17 @@ def validate_lanes(
     vis_images = []
     vis_done = 0
 
+    def _extract_segmentation_logits(model_output):
+        if isinstance(model_output, tuple):
+            return model_output[0]
+        return model_output
+
     with torch.no_grad():
         for batch in tqdm(dataloader, desc="[Validation Lanes]", leave=False):
             images = batch["image"].to(device, non_blocking=True)  # [B,3,H,W]
             gt_full = batch["gt"].to(device, non_blocking=True)   # [B,C,H',W']
 
-            logits = model(images)  # [B,C,H',W']
+            logits = _extract_segmentation_logits(model(images))  # [B,C,H',W']
             loss = loss_fn(logits, gt_full)
 
             # Channel count

@@ -14,7 +14,7 @@ from segmentation_models_pytorch.decoders.unetplusplus.decoder import UnetPlusPl
 
 class UnetPlusPlus(BaseModel):
     """
-    SMP-native DeepLabV3+ encoder+decoder, but with a regression head.
+    SMP-native Unet++ encoder+decoder with an optional auxiliary classification head.
 
     You keep:
       - check_input_shape
@@ -36,6 +36,8 @@ class UnetPlusPlus(BaseModel):
         decoder_interpolation: str = "nearest",
         aux_params: Optional[dict] = None,
         output_channels: int =1,
+        aux_head_source: str = "decoder",
+        return_aux_logits: bool = False,
 
         # loading from previous segmentation ckpt
         segmentation_ckpt: str | None = None,  # expects ckpt["model_state"] with encoder./decoder. keys
@@ -144,13 +146,26 @@ class UnetPlusPlus(BaseModel):
             )
 
 
+        if aux_head_source not in ("encoder", "decoder"):
+            raise ValueError(
+                f"Unsupported aux_head_source='{aux_head_source}'. Use 'encoder' or 'decoder'."
+            )
+
+        self.aux_head_source = aux_head_source
+        self.return_aux_logits = return_aux_logits
+
         if aux_params is not None:
+            aux_in_channels = (
+                self.encoder.out_channels[-1]
+                if self.aux_head_source == "encoder"
+                else decoder_channels[-1]
+            )
             self.classification_head = ClassificationHead(
-                in_channels=self.encoder.out_channels[-1], **aux_params
+                in_channels=aux_in_channels, **aux_params
             )
         else:
             self.classification_head = None
-        self.name = "deeplabv3-{}".format(encoder_name)
+        self.name = "unetplusplus-{}".format(encoder_name)
 
 
 
@@ -173,7 +188,16 @@ class UnetPlusPlus(BaseModel):
         if freeze_decoder:
             self.freeze_decoder()  # custom below (params + norm layers eval)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def _select_aux_features(
+        self, features: Sequence[torch.Tensor], decoder_features: torch.Tensor
+    ) -> torch.Tensor:
+        if self.aux_head_source == "encoder":
+            return features[-1]
+        return decoder_features
+
+    def forward(
+        self, x: torch.Tensor
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         # Keep SMP input checks (divisible by output_stride)
         if not torch.jit.is_scripting() and not torch.jit.is_tracing():
             self.check_input_shape(x)
@@ -188,7 +212,14 @@ class UnetPlusPlus(BaseModel):
         #decoder pass
         decoder = self.decoder(features)
 
-        output = self.head(decoder) 
+        output = self.head(decoder)
+
+        if self.classification_head is not None:
+            aux_features = self._select_aux_features(features, decoder)
+            cls_logits = self.classification_head(aux_features)
+            if self.return_aux_logits:
+                return output, cls_logits
+
         return output
 
 

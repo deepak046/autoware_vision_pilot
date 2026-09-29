@@ -134,11 +134,20 @@ class EgoLanesLiteTrainer(LiteTrainerBase):
     # Train internals
     # -------------------------
     # TODO: Deepak
+    @staticmethod
+    def _extract_segmentation_logits(
+        model_output,
+    ):
+        if isinstance(model_output, tuple):
+            return model_output[0]
+        return model_output
+
     def _train_micro_step(self, batch) -> float:
         images = batch["image"].to(self.device, non_blocking=True)
         masks  = batch["gt"].to(self.device, non_blocking=True)
 
-        logits = self.model(images) # regression_logits, cls_logits
+        model_output = self.model(images) # regression_logits, (optional) cls_logits
+        logits = self._extract_segmentation_logits(model_output)
         loss   = self.loss_fn(logits, masks)
 
         (loss / self.grad_accum_steps).backward()
