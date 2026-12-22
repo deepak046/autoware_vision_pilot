@@ -13,7 +13,7 @@ checkpoint:
 
 dataset:
   training_sets: ["curvelanes"]    # <--- LIST OF DATASETS TO USE FOR TRAIN
-  curvelanes_root: "/home/new_user/Desktop/shared-data/Line/Training/Train_Lane_Detection/Line_Annotations_New/curvelanes_strat_compandgopro_9label/"
+  curvelanes_root: "TODO/path/to/curvelanes_dataset/"   # TODO: set to the processed CurveLanes-format dataset root
 
   validation_sets: ["curvelanes"]    # <--- LIST OF DATASETS TO USE FOR VALIDATION
 
@@ -168,7 +168,7 @@ network:
   # aux_head_source: "decoder"    # "decoder" | "encoder"
   # return_aux_logits: true       # if true, model returns (seg_logits, cls_logits)
   #load a pretrained model to use as backbone (also as decoder if specified)
-  # pretrained_model_path: "/home/new_user/qtpie/lane_detection/autoware_vision_pilot/runs/training/EgoLanesLite_8class_no_crop/complete_unet_med-att_fsc_batch8_sigmoid_0.5_cross/checkpoints/best.pth"
+  # pretrained_model_path: "TODO/path/to/pretrained_checkpoint.pth"
 
   backbone:
     type: "efficientnet_b0"  # e.g., "resnet50", "efficientnet_b0", etc.

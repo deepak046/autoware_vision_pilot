@@ -20,7 +20,7 @@ def ensure(path, name):
 # EGO LANES DEFAULT SETTINGS
 # ============================================================
 
-DATASET_ROOT = Path("/home/sergey/DEV/AI/datasets")
+DATASET_ROOT = Path("TODO/path/to/datasets")  # TODO: set to the directory containing TUSimple/ and Curvelanes/
 
 EGOLANESLITE_DEFAULT_CONFIG = {
 

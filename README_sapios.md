@@ -12,13 +12,13 @@ This document covers the full workflow for the lite lane model:
 ## Dataset and the best model
 
 - Dataset:
-  `/home/new_user/Desktop/shared-data/Line/Training/Train_Lane_Detection/Line_Annotations_New/complete_raw/`
+  `TODO/path/to/complete_raw/`
   Has the dataset saved in sessions from the video recordings.
 
 - PyTorch model:
-  `./autoware_vision_pilot/runs/training/EgoLanesLite_8class/best_complete_unet_8class_fcn_skip_cbam_batch8_sigmoid_0.5_cross/checkpoints/best.pth`
+  `TODO/path/to/checkpoints/best.pth`
 - TorchScript model:
-  `./autoware_vision_pilot/runs/training/EgoLanesLite_8class/best_complete_unet_8class_fcn_skip_cbam_batch8_sigmoid_0.5_cross/checkpoints/best_torchscript.pt`
+  `TODO/path/to/checkpoints/best_torchscript.pt`
 
 ---
 
@@ -97,7 +97,7 @@ python Models/data_parsing/lite_models/curvelanes/convert_labelme_to_curvelanes.
 
 ### 2.4 Important options
 
-- `--input-dir /home/new_user/Desktop/shared-data/Line/Training/Train_Lane_Detection/Line_Annotations_New/complete_raw/`: Has all the session folders including the GoPRO images.
+- `--input-dir TODO/path/to/complete_raw/`: Has all the session folders including the GoPRO images.
 - `--class-mode {3,8,9}`: lane taxonomy mode.
 - `--split-mode {session,stratified}`:
   - `session`: split by full sessions
