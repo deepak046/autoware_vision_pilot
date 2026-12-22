@@ -362,6 +362,8 @@ def annotateGT(
         normalized = True,
         resize = None,
         crop = None,
+        save_name = None,
+        save_visualization = True,
 ):
     """
     Annotates and saves an image with:
@@ -370,8 +372,9 @@ def annotateGT(
         - Annotated image with all lanes, in "output_dir/visualization".
     """
 
-    # Define save name
-    save_name = str(img_id_counter).zfill(6)
+    # Define save name (6-digit index; must match the annotated_lane_classes.json key)
+    if save_name is None:
+        save_name = str(img_id_counter).zfill(6)
 
     # Load img
     raw_img = raw_img
@@ -402,9 +405,6 @@ def annotateGT(
         new_img_height -= (CROP_TOP + CROP_BOTTOM)
         new_img_width -= (CROP_LEFT + CROP_RIGHT)
 
-
-    assert new_img_width in (1024, 1440, 1920, 2560), f"Unexpected width: {new_img_width}"
-    assert new_img_height in (640, 810, 1080, 1440), f"Unexpected height: {new_img_height}"
 
 
 
@@ -452,6 +452,9 @@ def annotateGT(
 
     # Save mask (PNG, lossless)
     mask_img.save(os.path.join(mask_dir, save_name + ".png"))
+
+    if not save_visualization:
+        return
 
     # Overlay mask on raw image, ratio 1:1
     overlayed_img = Image.blend(
@@ -600,167 +603,229 @@ def parse_annotated_lane_classes(anno_path: str) -> list:
     return present_class_names
 
 
+# ============================== Size presets ============================== #
+
+# (width, height) -> (resize factor or None, crop dict or None).
+# Every preset ends at a size the training augmentations handle directly.
+# Images with any other size are written unchanged.
+CROP_BEEG = {"TOP": 56, "RIGHT": 128, "BOTTOM": 24, "LEFT": 128}      # 1280x720 -> 1024x640
+CROP_WEIRD = {"TOP": 10, "RIGHT": 273, "BOTTOM": 10, "LEFT": 273}     # 1570x660 -> 1024x640
+CROP_GOPRO = {"TOP": 240, "RIGHT": 0, "BOTTOM": 120, "LEFT": 0}       # 1920x1440 -> 1920x1080
+SIZE_PRESETS = {
+    (2560, 1440): (0.5, CROP_BEEG),     # resize to 1280x720, crop to 1024x640
+    (1280, 720): (None, CROP_BEEG),     # crop to 1024x640
+    (1570, 660): (None, CROP_WEIRD),    # crop to 1024x640
+    (1920, 1080): (None, None),         # unchanged
+    (2704, 2028): (0.71, CROP_GOPRO),   # GoPro: resize to 1920x1440, crop to 1920x1080
+}
+
+
+def label_path_for(dataset_dir, split, list_entry, img_dir="images", label_dir="labels"):
+    """
+    `list_entry` is a line of <split>.txt, e.g. "images/xxx.jpg". The label lives at
+    <dataset_dir>/<split>/labels/xxx.lines.json. Only the entry is rewritten, never the
+    dataset path, so directories whose names contain "images" are safe.
+    """
+    rel = list_entry.strip()
+    rel_dir, fname = os.path.split(rel)
+    if os.path.basename(rel_dir) == img_dir:
+        rel_dir = os.path.join(os.path.dirname(rel_dir), label_dir)
+    stem = os.path.splitext(fname)[0]
+    img_path = os.path.join(dataset_dir, split, rel)
+    anno_path = os.path.join(dataset_dir, split, rel_dir, stem + ".lines.json")
+    return img_path, anno_path
+
+
+def iter_split_entries(dataset_dir, splits, sampling_step=1, early_stopping=None):
+    """
+    Yield (index, split, img_path, anno_path) for every sampled entry, numbering the entries
+    with one counter across splits (train first, then valid). The index is the output name.
+    """
+    index = -1
+    for split in splits:
+        list_path = os.path.join(dataset_dir, split, f"{split}.txt")
+        with open(list_path, "r") as f:
+            entries = [line for line in f.read().splitlines() if line.strip()]
+        sampled = entries[::sampling_step]
+        if early_stopping:
+            sampled = sampled[:early_stopping]
+        for entry in sampled:
+            index += 1
+            img_path, anno_path = label_path_for(dataset_dir, split, entry)
+            yield index, split, img_path, anno_path
+
+
+def present_classes(lanes_by_class):
+    """Class names that still have at least one polyline after resize/crop."""
+    return [c for c in LANE_CLASSES if len(lanes_by_class.get(c, [])) > 0]
+
+
 if __name__ == "__main__":
 
-    # ============================== Dataset structure ============================== #
-
-    ROOT_DIR = ""
     LIST_SPLITS = ["train", "valid"]
-    IMG_DIR = "images"
-    LABEL_DIR = "labels"
-
-    # For this metadata-only single run, the resize/crop presets below are unnecessary.
-    # # I got this result from `./EDA_imgsizes.ipynb`
-    # SIZE_DICT = {
-    #     "beeg" : (2560, 1440),
-    #     "half_beeg" : (1280, 720),
-    #     "weird" : (1570, 660),
-    #     "normal" : (1920, 1080),
-    #     "gopro" : (2704, 2028),
-    # }
-    #
-    # # ========================= Target resolution =========================
-    # TARGET_W = 1024
-    # TARGET_H = 640
-    # #chosen to have a multiple of 32, so that we dont have to do resize or cropping for models using various output stride (like 16 or 32 (see Unet family))
-    #
-    # # ========================= Cropping presets =========================
-    #
-    # # After resize(0.5): 2560x1440 -> 1280x720
-    # # Also applies to native 1280x720 images
-    # # 1280x720 -> 1024x640
-    # #   width : remove 256  -> 128 left / 128 right
-    # #   height: remove 80   -> 56 top / 24 bottom  (top-biased)
-    # CROP_BEEG = {
-    #     "TOP": 56,
-    #     "RIGHT": 128,
-    #     "BOTTOM": 24,
-    #     "LEFT": 128,
-    # }
-    #
-    # # Native 1570x660 -> 1024x640
-    # #   width : remove 546 -> 273 left / 273 right
-    # #   height: remove 20  -> 10 top / 10 bottom
-    # CROP_WEIRD = {
-    #     "TOP": 10,
-    #     "RIGHT": 273,
-    #     "BOTTOM": 10,
-    #     "LEFT": 273,
-    # }
-    #
-    # # After resize(0.75): 1920x1080 -> 1440x810
-    # # 1440x810 -> 1024x640
-    # #   width : remove 416 -> 208 left / 208 right
-    # #   height: remove 170  -> 85 top / 85 bottom
-    # CROP_NORMAL = {
-    #     "TOP": 0,
-    #     "RIGHT": 0,
-    #     "BOTTOM": 0,
-    #     "LEFT": 0,
-    # }
-    #
-    # # 2704x2028 -> resize (0.71) to 1920x1440 -> crop to 1920x1080
-    # CROP_GOPRO = {
-    #     "TOP": 240,
-    #     "RIGHT": 0,
-    #     "BOTTOM": 120,
-    #     "LEFT": 0,
-    # }
 
     # ============================== Parsing args ============================== #
 
     parser = argparse.ArgumentParser(
-        description = "Process CurveLanes dataset - PathDet groundtruth generation"
+        description = (
+            "Process a CurveLanes-format dataset (output of convert_labelme_to_curvelanes.py) "
+            "into the layout EgoLanesLite training reads."
+        )
     )
     parser.add_argument(
         "--dataset_dir", 
         "-d",
         type = str, 
-        help = "CurveLanes directory (should contain exactly `Curvelanes` if you get it from Kaggle)",
+        help = "CurveLanes-format directory containing train/ and valid/ (with <split>.txt, images/, labels/)",
         required = True
     )
     parser.add_argument(
         "--output_dir", 
         "-o",
         type = str,
-        help = "Output directory",
+        help = "Output directory; set dataset.curvelanes_root in the training config to this path",
         required = True
     )
     parser.add_argument(
         "--sampling_step",
         "-s",
         type = int,
-        help = "Sampling step for each split/class",
-        required = False,
+        default = 1,
+        help = "Keep every s-th entry of each split (default 1 = every image)",
+    )
+    parser.add_argument(
+        "--metadata_only",
+        action = "store_true",
+        help = "Only write annotated_lane_classes.json (no images/masks; not enough for training)",
+    )
+    parser.add_argument(
+        "--no_visualization",
+        action = "store_true",
+        help = "Skip the mask-over-image visualizations in CURVELANES/visualization/",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action = "store_true",
+        help = "Delete an existing <output_dir>/CURVELANES/ before writing",
     )
     # For debugging only
     parser.add_argument(
         "--early_stopping",
         "-e",
         type = int,
-        help = "Num. files each split/class you wanna limit, instead of whole set.",
+        help = "Process at most N entries per split, instead of the whole set.",
         required = False
     )
     args = parser.parse_args()
 
-    # Parse dirs
     dataset_dir = args.dataset_dir
     output_dir = args.output_dir
-
-    # Parse sampling step
-    if (args.sampling_step):
-        sampling_step = args.sampling_step
-    else:
-        sampling_step = 1
+    sampling_step = max(1, int(args.sampling_step))
     print(f"Sampling step set to {sampling_step}.")
-
-    # Parse early stopping
-    if (args.early_stopping):
-        print(f"Early stopping set, each split/class stops after {args.early_stopping} files.")
-        early_stopping = args.early_stopping
-    else:
-        early_stopping = None
+    if args.early_stopping:
+        print(f"Early stopping set, each split stops after {args.early_stopping} files.")
 
     # Generate output structure
     """
     --output_dir
-        |----annotated_lane_classes.json
+        |----annotated_lane_classes.json   (key "NNNNNN.jpg" -> lane classes present)
+        |----splits.json                   ({"train": [...], "valid": [...]}: the converter's
+        |                                   split of each image, used by CurveLanesDataset)
+        |----CURVELANES
+               |----image/NNNNNN.jpg
+               |----mask/NNNNNN.png          (RGB, one colour per lane class)
+               |----visualization/NNNNNN.jpg
     """
     os.makedirs(output_dir, exist_ok=True)
+    curvelanes_out = os.path.join(output_dir, "CURVELANES")
+    out_dirs = {k: os.path.join(curvelanes_out, k) for k in ("image", "mask", "visualization")}
+
+    if not args.metadata_only:
+        existing = os.path.isdir(out_dirs["image"]) and len(os.listdir(out_dirs["image"])) > 0
+        if existing and not args.overwrite:
+            raise SystemExit(
+                f"{curvelanes_out} already contains images. Pass --overwrite to replace it, "
+                "or choose another --output_dir."
+            )
+        if existing:
+            print(f"Removing existing {curvelanes_out}")
+            shutil.rmtree(curvelanes_out)
+        for key, path in out_dirs.items():
+            if key == "visualization" and args.no_visualization:
+                continue
+            os.makedirs(path, exist_ok=True)
 
     # ============================== Parsing annotations ============================== #
 
-    # Parse data by batch
-    # NOTE: metadata-only run to save time:
-    # - skips image/mask/visualization generation
-    # - skips drivable_path.json generation
     annotated_lane_classes = {}
-    img_id_counter = -1
+    image_splits = {split: [] for split in LIST_SPLITS}
+    stats = {"seen": 0, "written": 0, "no_lines": 0, "unknown_size": {}}
 
-    for split in LIST_SPLITS:
-        print(f"\n==================== Processing {split} data ====================\n")
-        raw_img_book = os.path.join(dataset_dir, ROOT_DIR, split, f"{split}.txt")
-        with open(raw_img_book, "r") as f:
-            list_raw_files = f.readlines()
+    entries = list(iter_split_entries(dataset_dir, LIST_SPLITS, sampling_step, args.early_stopping))
+    for index, split, img_path, anno_path in tqdm(entries, desc = "Processing images: ", colour = "green"):
+        stats["seen"] += 1
+        image_name = f"{index:06d}.jpg"
 
-            for i in tqdm(
-                range(0, len(list_raw_files), sampling_step),
-                desc = "Processing images: ",
-                colour = "green"
-            ):
-                img_path = os.path.join(dataset_dir, ROOT_DIR, split, list_raw_files[i]).strip()
-                img_id_counter += 1
+        if args.metadata_only:
+            class_names = parse_annotated_lane_classes(anno_path)
+            if len(class_names) > 0:
+                annotated_lane_classes[image_name] = class_names
+            image_splits[split].append(image_name)
+            continue
 
-                anno_path = img_path.replace(".jpg", ".lines.json").replace(IMG_DIR, LABEL_DIR)
-                class_names = parse_annotated_lane_classes(anno_path)
-                if len(class_names) > 0:
-                    img_index = str(str(img_id_counter).zfill(6))
-                    image_name = f"{img_index}.jpg"
-                    annotated_lane_classes[image_name] = class_names
+        raw_img = Image.open(img_path).convert("RGB")
+        img_width, img_height = raw_img.size
+        if (img_width, img_height) in SIZE_PRESETS:
+            resize, crop = SIZE_PRESETS[(img_width, img_height)]
+        else:
+            resize, crop = None, None
+            key = f"{img_width}x{img_height}"
+            stats["unknown_size"][key] = stats["unknown_size"].get(key, 0) + 1
 
-                # Early stopping, it defined
-                if (early_stopping and img_id_counter >= early_stopping - 1):
-                    break
+        this_data = parseAnnotations(
+            anno_path = anno_path,
+            init_img_width = img_width,
+            init_img_height = img_height,
+            resize = resize,
+            crop = crop,
+        )
+        if this_data is None:
+            stats["no_lines"] += 1
+            continue
+
+        annotateGT(
+            raw_img = raw_img,
+            anno_entry = this_data,
+            raw_dir = out_dirs["image"],
+            mask_dir = out_dirs["mask"],
+            visualization_dir = out_dirs["visualization"],
+            init_img_width = img_width,
+            init_img_height = img_height,
+            resize = resize,
+            crop = crop,
+            save_name = f"{index:06d}",
+            save_visualization = not args.no_visualization,
+        )
+        class_names = present_classes(this_data["lanes_by_class"])
+        if len(class_names) > 0:
+            annotated_lane_classes[image_name] = class_names
+        image_splits[split].append(image_name)
+        stats["written"] += 1
 
     with open(os.path.join(output_dir, "annotated_lane_classes.json"), "w") as f:
         json.dump(annotated_lane_classes, f, indent=4)
+    # Keep the converter's train/valid assignment (e.g. the session split) for training.
+    with open(os.path.join(output_dir, "splits.json"), "w") as f:
+        json.dump(image_splits, f, indent=1)
+
+    print(f"\nEntries processed        : {stats['seen']}")
+    if args.metadata_only:
+        print(f"Metadata entries written : {len(annotated_lane_classes)} (metadata only, no images/masks)")
+    else:
+        print(f"Image/mask pairs written : {stats['written']} -> {curvelanes_out}")
+        print(f"Skipped (no lines left)  : {stats['no_lines']}")
+        if stats["unknown_size"]:
+            print(f"Sizes without a preset (written unchanged): {stats['unknown_size']}")
+    print(f"Metadata                 : {os.path.join(output_dir, 'annotated_lane_classes.json')}")
+    print(f"Split assignment         : {os.path.join(output_dir, 'splits.json')} "
+          + ", ".join(f"{k}={len(v)}" for k, v in image_splits.items()))

@@ -3,6 +3,48 @@ import albumentations as A
 from Models.data_utils.lite_models.augmentation.BaseAugmentation import BaseAugmentation
 import cv2
 
+# Geometric augmentation defaults. They reproduce the transforms that were hard-coded
+# before these YAML keys were read (HorizontalFlip p=0.5, ShiftScaleRotate(shift 0.05,
+# scale 0.15, rotate 3, p=0.4), Perspective(scale 0.02-0.06, p=0.3)), so a config that
+# omits a key keeps the old behaviour. A key that is present overrides them field by field.
+DEFAULT_FLIP_PROB = 0.5
+DEFAULT_AFFINE_AUG = {
+    "enabled": True,
+    "scale_range": [0.85, 1.15],        # [min, max] scale factor
+    "translate_percent": [0.05, 0.05],  # [x, y] max shift as a fraction of width/height
+    "rotate_deg": [-3.0, 3.0],          # [min, max] rotation in degrees
+    "prob": 0.4,
+}
+DEFAULT_PERSPECTIVE_AUG = {
+    "enabled": True,
+    "distortion_scale": [0.02, 0.06],   # float v -> [0, v], or [min, max] (albumentations Perspective.scale)
+    "prob": 0.3,
+}
+DEFAULT_RANDOM_GRID_SHUFFLE = {
+    "enabled": False,
+    "grid": [3, 3],                     # [rows, cols]
+    "prob": 0.5,
+}
+
+
+def _pair(value, name):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError(f"[LanesAugmentation] '{name}' must be a [a, b] pair, got {value!r}")
+    return float(value[0]), float(value[1])
+
+
+def _merged(cfg, key, defaults):
+    section = cfg.get(key)
+    if section is None:
+        return dict(defaults)
+    if not isinstance(section, dict):
+        raise ValueError(f"[LanesAugmentation] '{key}' must be a mapping, got {section!r}")
+    unknown = set(section) - set(defaults)
+    if unknown:
+        raise ValueError(f"[LanesAugmentation] unknown field(s) in '{key}': {sorted(unknown)}")
+    return {**defaults, **section}
+
+
 class LanesAugmentation(BaseAugmentation):
     def _build_native_random_crop_transforms(
         self,
@@ -100,6 +142,42 @@ class LanesAugmentation(BaseAugmentation):
 
         return tfs
 
+    def _build_geometric_transforms(self):
+        """Image+mask geometry from cfg.flip_prob / affine_aug / perspective_aug / random_grid_shuffle."""
+        tfs = []
+
+        flip_p = float(self.cfg.get("flip_prob", DEFAULT_FLIP_PROB))
+        if flip_p > 0:
+            tfs.append(A.HorizontalFlip(p=flip_p))
+
+        affine = _merged(self.cfg, "affine_aug", DEFAULT_AFFINE_AUG)
+        if bool(affine["enabled"]) and float(affine["prob"]) > 0:
+            tx, ty = _pair(affine["translate_percent"], "affine_aug.translate_percent")
+            tfs.append(
+                A.Affine(
+                    scale=_pair(affine["scale_range"], "affine_aug.scale_range"),
+                    translate_percent={"x": (-abs(tx), abs(tx)), "y": (-abs(ty), abs(ty))},
+                    rotate=_pair(affine["rotate_deg"], "affine_aug.rotate_deg"),
+                    border_mode=cv2.BORDER_CONSTANT,
+                    fill=0,
+                    fill_mask=0,
+                    p=float(affine["prob"]),
+                )
+            )
+
+        persp = _merged(self.cfg, "perspective_aug", DEFAULT_PERSPECTIVE_AUG)
+        if bool(persp["enabled"]) and float(persp["prob"]) > 0:
+            scale = persp["distortion_scale"]
+            scale = float(scale) if isinstance(scale, (int, float)) else _pair(scale, "perspective_aug.distortion_scale")
+            tfs.append(A.Perspective(scale=scale, p=float(persp["prob"])))
+
+        grid = _merged(self.cfg, "random_grid_shuffle", DEFAULT_RANDOM_GRID_SHUFFLE)
+        if bool(grid["enabled"]) and float(grid["prob"]) > 0:
+            rows, cols = _pair(grid["grid"], "random_grid_shuffle.grid")
+            tfs.append(A.RandomGridShuffle(grid=(int(rows), int(cols)), p=float(grid["prob"])))
+
+        return tfs
+
     def _build_weather_blur_compression_transforms(self):
         tfs = []
 
@@ -176,23 +254,8 @@ class LanesAugmentation(BaseAugmentation):
             else:
                 raise ValueError(f"Unknown lane detection mode: {mode}")
 
-            # Faster native geometric transforms
-            tfs.extend(
-                [
-                    A.HorizontalFlip(p=0.5),
-                    A.ShiftScaleRotate(
-                        shift_limit=0.05,
-                        scale_limit=0.15,
-                        rotate_limit=3,
-                        border_mode=0,
-                        p=0.4,
-                    ),
-                    A.Perspective(
-                        scale=(0.02, 0.06),
-                        p=0.3,
-                    ),
-                ]
-            )
+            # Geometric transforms (image + mask), configured from the YAML
+            tfs.extend(self._build_geometric_transforms())
 
             # image-only color/lighting/weather/blur/compression
             tfs.extend(self._build_color_transforms())

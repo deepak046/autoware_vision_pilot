@@ -85,7 +85,6 @@ class EgoLanesLiteTrainer(LiteTrainerBase):
     def run(self):
         print("Starting Lane detection training...")
         stop_training = False
-        self.best_metric = 0.0
 
         while not stop_training:
             if self.train_mode == "epoch" and self.epoch >= self.max_epochs:
@@ -165,7 +164,7 @@ class EgoLanesLiteTrainer(LiteTrainerBase):
         mean_ious = []
 
         for ds_name, loader in self.val_loaders.items():
-            metrics = validate_lanes(
+            metrics, _vis_images = validate_lanes(
                 model=self.model,
                 dataloader=loader,
                 loss_fn=self.loss_fn,

@@ -78,19 +78,13 @@ def build_single_dataset(name: str, dataset_root: str, aug_cfg: dict, mode: str,
         raise ValueError(f"Unsupported data_type '{data_type}' in build_single_dataset()")
 
     if name == "curvelanes":
-        annotated_lane_classes_path = os.path.join(dataset_root, "annotated_lane_classes.json")
-        annotated_lane_classes = None
-        if os.path.isfile(annotated_lane_classes_path):
-            with open(annotated_lane_classes_path, "r") as f:
-                payload = json.load(f)
-            annotated_lane_classes = payload
-
+        # CurveLanesDataset loads annotated_lane_classes.json from its resolved root
+        # (the same directory that holds CURVELANES/image and CURVELANES/mask).
         return CurveLanesDataset(
             dataset_root,
             aug_cfg=aug_cfg,
             mode=mode,
             data_type=data_type,
-            annotated_lane_classes=annotated_lane_classes,
         )
 
     elif name == "tusimple":

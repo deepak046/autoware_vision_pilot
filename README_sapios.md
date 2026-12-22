@@ -6,7 +6,7 @@ This document covers the full workflow for the lite lane model:
 2. LabelMe -> CurveLanes conversion
 3. CurveLanes post-processing for training
 4. Training with `EgoLanesLite.yaml`
-5. Model export (ONNX / TorchScript)
+5. Model export (ONNX / TorchScript) and evaluation
 6. Standalone inference on images or video
 
 ## Dataset and the best model
@@ -37,7 +37,7 @@ cd autoware_vision_pilot
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r Models/requirements.txt
 ```
 
 If using GPU inference/training, verify CUDA-visible torch:
@@ -54,10 +54,21 @@ Use `Models/data_parsing/lite_models/curvelanes/convert_labelme_to_curvelanes.py
 
 ### 2.1 Expected raw input
 
-The converter expects session folders under `--input-dir`, where each session contains:
+Raw recording sessions (anywhere under the raw dataset root, nested folders are fine) contain:
 
-- `images/`
+- `images/` (or `rot_images/`, which is preferred when present)
 - `Annotations/` (LabelMe JSONs)
+
+The converter reads sessions with `images/` + `labels/`, so first copy the raw sessions into that
+layout. This also drops images that have no annotation JSON:
+
+```bash
+python Models/data_parsing/lite_models/curvelanes/copy_session_folders.py \
+  --input-dir /path/to/raw_sessions \
+  --output-dir /path/to/labelme_sessions
+```
+
+Each session under `/path/to/labelme_sessions` then contains `images/` and `labels/`.
 
 ### 2.2 Output format
 
@@ -83,10 +94,10 @@ The converter creates:
 
 ```bash
 python Models/data_parsing/lite_models/curvelanes/convert_labelme_to_curvelanes.py \
-  --input-dir /path/to/raw_sessions \
+  --input-dir /path/to/labelme_sessions \
   --output-dir /path/to/CurveLanes \
   --class-mode 8 \
-  --split-mode stratified \
+  --split-mode session \
   --train-ratio 0.8 \
   --valid-ratio 0.1 \
   --seed 42 \
@@ -97,11 +108,20 @@ python Models/data_parsing/lite_models/curvelanes/convert_labelme_to_curvelanes.
 
 ### 2.4 Important options
 
-- `--input-dir TODO/path/to/complete_raw/`: Has all the session folders including the GoPRO images.
+- `--input-dir`: the output of `copy_session_folders.py` (sessions with `images/` + `labels/`).
 - `--class-mode {3,8}`: lane taxonomy mode (default `8`; `3` = egoleft/egoright/other_lanes).
 - `--split-mode {session,stratified}`:
-  - `session`: split by full sessions
-  - `stratified`: class-balanced split by images
+  - `session` (default, recommended): every session goes whole into one split, so frames of one
+    recording never appear in both train and valid/test. Within that constraint, sessions are
+    assigned so that each split gets close to `--train-ratio` / `--valid-ratio` / the rest of the
+    images *and* of the images containing each lane class (rare classes such as `stop_line` are
+    balanced as carefully as common ones). With very few sessions the ratios can only be met roughly.
+  - `stratified`: class-balanced split by individual images. Balances classes more exactly, but
+    neighbouring frames of one session land in different splits, so validation/test scores are
+    optimistic.
+  - Both modes drop the same images (missing image, no shapes, fewer than 2 lanes) and print the
+    per-class image counts of each split. `<output_dir>/split_summary.json` records the mode, seed,
+    ratios, per-split image/class counts and the sessions in each split.
 - `--include-stop-lines`: include stop lines (otherwise skipped).
 
 ---
@@ -110,7 +130,15 @@ python Models/data_parsing/lite_models/curvelanes/convert_labelme_to_curvelanes.
 
 Use `Models/data_parsing/lite_models/curvelanes/process_curvelanes.py`.
 
-This step generates training metadata such as per-image annotated class presence.
+This step writes the images, RGB class masks and per-image class metadata that training reads.
+Images from the train and valid splits are numbered `000000.jpg`, `000001.jpg`, ... (train first).
+`<output_dir>/splits.json` records which split each image came from; training uses it, so the
+train/val separation chosen in step 2 (by default whole sessions) carries through to training.
+Datasets processed before `splits.json` existed fall back to every 10th frame for validation
+(which mixes frames of one session into both splits): re-run this step to use the session split.
+Known camera resolutions are resized/cropped by the presets in `SIZE_PRESETS`
+(2560x1440, 1280x720 and 1570x660 to 1024x640; GoPro 2704x2028 to 1920x1080; 1920x1080 unchanged);
+other sizes are written unchanged.
 
 ### 3.1 Command
 
@@ -121,21 +149,27 @@ python Models/data_parsing/lite_models/curvelanes/process_curvelanes.py \
   --sampling_step 1
 ```
 
-Optional debug args:
+Options:
 
-- `--samping_step s` where s is the sampling rate (s==1 to read every image in the dataset)
-- `--early_stopping N` to limit processed files.
+- `--sampling_step s`: keep every s-th image of each split (1 = every image).
+- `--early_stopping N`: process at most N images per split (debugging).
+- `--no_visualization`: skip the mask-over-image previews.
+- `--overwrite`: replace an existing `<output_dir>/CURVELANES/` (the script refuses otherwise).
+- `--metadata_only`: only rewrite `annotated_lane_classes.json` (fast, but not enough to train).
 
 ### 3.2 Processed output
 
-At minimum:
-
 ```text
-<processed_dir>/
-  annotated_lane_classes.json
+<output_dir>/
+  annotated_lane_classes.json   # "000123.jpg" -> lane classes present (weighted sampler)
+  CURVELANES/
+    image/000123.jpg
+    mask/000123.png             # RGB, one colour per lane class
+    visualization/000123.jpg
 ```
 
-Depending on script options/version, additional generated assets can include mask and visualization outputs.
+Set `dataset.curvelanes_root` in the training config to `<output_dir>`. Training re-splits these
+images itself (every 10th image goes to validation); the converter's `test/` split is not processed.
 
 ---
 
@@ -148,8 +182,11 @@ Main trainer entrypoint: `Models/training/train_ego_lanes_lite.py`
 ### 4.1 Must-check config fields before training
 
 - `dataset.training_sets` / `dataset.validation_sets`
-- dataset root paths, e.g. `dataset.curvelanes_root`
-- `dataset.augmentations.output_channels` and `network.output_channels` (should match class mode, e.g. 9)
+- `dataset.curvelanes_root`: the `--output_dir` of step 3, e.g. `/path/to/CurveLanes/processed`
+- `dataset.augmentations.output_channels` and `network.output_channels` (must match the class mode: 8 or 3)
+- `experiment.wandb.enabled`: set to `false` to train without Weights & Biases
+  (or keep it `true` and run with `WANDB_MODE=offline`)
+- `checkpoint.load_from`: a `last.pth` to resume from (optimizer, scheduler, epoch and best mIoU are restored)
 - `dataloader.batch_size`, `num_workers`
 - `training.max_epochs`, validation cadence
 - `network.model` and backbone/decoder/head settings
@@ -161,7 +198,8 @@ python -m Models.training.train_ego_lanes_lite \
   --config Models/config/EgoLanesLite.yaml
 ```
 
-Checkpoints are written under the run directory configured in `experiment.output_dir`.
+Checkpoints are written to `<experiment.output_dir>/<experiment.name>/checkpoints/`: `last.pth` after
+every validation and `best.pth` whenever the mean mIoU improves.
 
 ---
 
@@ -181,17 +219,38 @@ python -m Models.exports.convert_pytorch_to_onnx \
   -o /path/to/exports/ego_lanes_lite.onnx
 ```
 
+The export uses ONNX opset 18 with the PyTorch dynamo exporter (needs `onnxscript`, installed by
+`Models/requirements.txt`), the same as the exported models under `runs/training/`. ONNX Runtime
+1.14+ and TensorRT 8.6+ read opset 18.
+
 ### 5.2 TorchScript export
 
 Use `Models/exports/trace_pytorch_model.py`:
 
 ```bash
-python Models/exports/trace_pytorch_model.py \
+python -m Models.exports.trace_pytorch_model \
   -n EgoLanesLite \
   -c Models/config/EgoLanesLite.yaml \
   -p /path/to/checkpoints/best.pth \
   -o /path/to/exports/ego_lanes_lite.pt
 ```
+
+### 5.3 Evaluate a checkpoint or exported model
+
+`Models/exports/lite_models/eval_egolaneslite.py` reports loss, mIoU and pixel accuracy on the
+validation sets of the training config, with the same transforms and thresholds as validation
+during training:
+
+```bash
+python -m Models.exports.lite_models.eval_egolaneslite \
+  --config Models/config/EgoLanesLite.yaml \
+  --checkpoint /path/to/checkpoints/best.pth \
+  --out_dir runs/eval/egolaneslite
+```
+
+Pass `--onnx /path/to/exports/ego_lanes_lite.onnx` instead of `--checkpoint` to evaluate an
+exported model (images are then resized to the ONNX input size). `--datasets` and
+`--curvelanes-root` override the config.
 
 ---
 
@@ -213,10 +272,10 @@ Supports:
 
 ```bash
 python -m Models.inference.ego_lanes_lite_infer_standalone \
-  --model /path/to/ego_lanes_lite.onnx \
+  --model /path/to/exports/ego_lanes_lite.onnx \
   --backend onnx \
-  --i /path/to/images \
-  --o runs/inference/egolaneslite_images \
+  --input_dir /path/to/images \
+  --output_dir runs/inference/egolaneslite_images \
   --render lines
 ```
 
@@ -224,11 +283,11 @@ python -m Models.inference.ego_lanes_lite_infer_standalone \
 
 ```bash
 python -m Models.inference.ego_lanes_lite_infer_standalone \
-  --model /path/to/ego_lanes_lite.pt \
+  --model /path/to/exports/ego_lanes_lite.pt \
   --backend torchscript \
   --torch_device cuda \
-  --v /path/to/video.mp4 \
-  --o runs/inference/egolaneslite_video \
+  --input_video /path/to/video.mp4 \
+  --output_dir runs/inference/egolaneslite_video \
   --render both \
   --save_lane_lines_json
 ```
@@ -237,7 +296,7 @@ python -m Models.inference.ego_lanes_lite_infer_standalone \
 
 ```bash
 python -m Models.inference.ego_lanes_lite_infer_standalone \
-  --model /path/to/ego_lanes_lite.onnx \
+  --model /path/to/exports/ego_lanes_lite.onnx \
   --backend onnx \
   --benchmark_only \
   --benchmark_image /path/to/sample.jpg \

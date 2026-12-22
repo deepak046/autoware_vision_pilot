@@ -307,6 +307,7 @@ class LiteTrainerBase(ABC):
         self.samples_seen = 0  # you use samples_seen as the “step” in W&B
         self.global_step = 0   # optimizer updates count
         self.best_val_loss = float("inf")
+        self.best_metric = 0.0  # best mean mIoU seen at validation (selects best.pth)
 
         self.batch_size = int(self.dl_cfg.get("batch_size", 1))
         self.effective_batch = self.batch_size * self.grad_accum_steps
@@ -392,8 +393,12 @@ class LiteTrainerBase(ABC):
             if "scheduler_state" in ckpt and self.scheduler is not None:
                 self.scheduler.load_state_dict(ckpt["scheduler_state"])
 
-            if "best" in ckpt:
-                self.best = float(ckpt["best"])
+            if "best_metric" in ckpt:
+                self.best_metric = float(ckpt["best_metric"])
+                print(f"  [INFO] Restored best mean mIoU = {self.best_metric:.4f}")
+            else:
+                print("  [INFO] Checkpoint has no best_metric (older format); best.pth will be "
+                      "replaced at the first validation")
 
             if "epoch" in ckpt:
                 self.epoch = int(ckpt["epoch"])
@@ -463,7 +468,7 @@ class LiteTrainerBase(ABC):
             "model_state": self.model.state_dict(),
             "optimizer_state": self.optimizer.state_dict(),
             "scheduler_state": self.scheduler.state_dict() if self.scheduler else None,
-            "best": self.best_val_loss,
+            "best_metric": self.best_metric,
             "wandb_run_id": self.wb.run.id if self.wb else None,
         }
 

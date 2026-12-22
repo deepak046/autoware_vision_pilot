@@ -40,6 +40,8 @@ dataset:
       width: 800
       height: 416
 
+    # Geometric augmentations (train only, image + mask). A block that is left out
+    # falls back to the defaults in augmentation/lanes.py (the previous hard-coded values).
     # Horizontal flip
     flip_prob: 0.5
 
@@ -52,13 +54,13 @@ dataset:
 
     perspective_aug:
       enabled: true
-      distortion_scale: 0.02
+      distortion_scale: 0.02   # float v -> [0, v], or [min, max]
       prob: 0.25
 
     # Optional random grid shuffle
     random_grid_shuffle:
       enabled: false        # set true if you want it
-      grid: [1, 2]
+      grid: [1, 2]          # [rows, cols]
       prob: 0.25
 
     color_aug:

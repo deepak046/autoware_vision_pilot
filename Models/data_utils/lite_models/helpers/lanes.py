@@ -304,11 +304,9 @@ def validate_lanes(
       - visualizations (raw + overlay)
 
     Returns:
-        val_loss (float)
-        mean_iou (float)
-        pixel_acc (float)
-        class_iou_dict (dict)
-        vis_images (list[np.ndarray])
+        (results, vis_images), whether or not a logger is passed:
+          results: dict with "loss", "mean_iou", "pixel_acc", "class_iou", "class_acc"
+          vis_images: list[np.ndarray] of up to `vis_count` overlay tiles
     """
     # TODO: Deepak
 
@@ -430,7 +428,6 @@ def validate_lanes(
             class_acc=class_acc,
             vis_images=vis_images,
         )
-        return results
 
     return results, vis_images
     

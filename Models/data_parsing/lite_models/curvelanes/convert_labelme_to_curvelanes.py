@@ -634,27 +634,138 @@ def shapes_to_curvelanes_lines(shapes, img_width: int):
     }
 
 
-def split_sessions_by_ratio(sessions, train_ratio, valid_ratio, seed=42):
-    """Split whole sessions into train/valid/test sets."""
+SPLIT_NAMES = ("train", "valid", "test")
+
+
+def _validate_ratios(train_ratio, valid_ratio):
     if train_ratio <= 0 or valid_ratio < 0 or train_ratio + valid_ratio >= 1:
         raise ValueError("Need train_ratio > 0, valid_ratio >= 0, and train_ratio + valid_ratio < 1.")
+    return {"train": train_ratio, "valid": valid_ratio, "test": 1.0 - train_ratio - valid_ratio}
 
+
+def split_records_by_session_stratified(records, train_ratio, valid_ratio, seed=42, max_passes=50):
+    """
+    Session-level split, stratified by lane class (the default --split-mode session).
+
+    Every session goes whole into one split, so frames of one recording never end up in
+    both train and valid/test. Within that constraint, sessions are assigned so that each
+    split gets close to its ratio of the images AND of the images containing each class.
+
+    Objective (lower is better), summed over splits s:
+        ((images_s - ratio_s * N) / N)^2
+      + mean over classes c of ((images_s,c - ratio_s * N_c) / N_c)^2
+      + a large penalty for each split with ratio > 0 that is left empty
+    where images_s,c counts images in s that contain class c. Every class weighs the same,
+    so rare classes (e.g. stop_line) are balanced as carefully as common ones.
+
+    The assignment starts greedy (sessions holding the rarest classes first, larger
+    sessions first) and is then improved by single-session moves and pairwise swaps until
+    neither helps. Deterministic for a given seed.
+
+    Returns (train_records, valid_records, test_records, sessions_by_split).
+    """
+    ratios = _validate_ratios(train_ratio, valid_ratio)
+    if not records:
+        return [], [], [], {s: [] for s in SPLIT_NAMES}
+
+    # Group records by session, keeping discovery order.
+    by_session = {}
+    for rec in records:
+        by_session.setdefault(rec["session"], []).append(rec)
+    sessions = list(by_session)
+
+    class_ids = sorted({cid for rec in records for cid in rec.get("class_ids", [])})
+    col = {cid: i + 1 for i, cid in enumerate(class_ids)}  # column 0 = image count
+    vec = np.zeros((len(sessions), 1 + len(class_ids)))
+    for g, name in enumerate(sessions):
+        for rec in by_session[name]:
+            vec[g, 0] += 1
+            for cid in set(rec.get("class_ids", [])):
+                vec[g, col[cid]] += 1
+
+    totals = vec.sum(axis=0)
+    norm = np.maximum(totals, 1.0)
+    weights = np.ones_like(totals)
+    if class_ids:
+        weights[1:] = 1.0 / len(class_ids)
+    targets = {s: ratios[s] * totals for s in SPLIT_NAMES}
+
+    # Splits that must not be empty, as far as the number of sessions allows (train first).
+    wanted = [s for s in SPLIT_NAMES if ratios[s] > 0][:len(sessions)]
+    EMPTY_PENALTY = 1e6
+
+    def split_cost(s, row):
+        cost = float(np.sum(weights * ((row - targets[s]) / norm) ** 2))
+        if s in wanted and row[0] == 0:
+            cost += EMPTY_PENALTY
+        return cost
+
+    # Greedy start.
     rng = np.random.default_rng(seed)
-    sessions = list(sessions)
-    rng.shuffle(sessions)
+    order = list(range(len(sessions)))
+    rng.shuffle(order)
+    rarity = [
+        min((totals[col[cid]] for cid in col if vec[g, col[cid]] > 0), default=float("inf"))
+        for g in range(len(sessions))
+    ]
+    order.sort(key=lambda g: (rarity[g], -vec[g, 0]))
 
-    n_total = len(sessions)
-    n_train = int(n_total * train_ratio)
-    n_valid = int(n_total * valid_ratio)
+    sums = {s: np.zeros_like(totals) for s in SPLIT_NAMES}
+    assign = {}
+    for g in order:
+        best = min(
+            SPLIT_NAMES,
+            key=lambda s: (split_cost(s, sums[s] + vec[g]) - split_cost(s, sums[s]))
+            if ratios[s] > 0 else float("inf"),
+        )
+        assign[g] = best
+        sums[best] += vec[g]
 
-    train_sessions = sessions[:n_train]
-    valid_sessions = sessions[n_train:n_train + n_valid]
-    test_sessions = sessions[n_train + n_valid:]
-    return train_sessions, valid_sessions, test_sessions
+    # Local search: moves, then swaps, until nothing improves.
+    eps = 1e-12
+    for _ in range(max_passes):
+        improved = False
+        for g in order:
+            a = assign[g]
+            for b in SPLIT_NAMES:
+                if b == a or ratios[b] <= 0:
+                    continue
+                delta = (split_cost(a, sums[a] - vec[g]) + split_cost(b, sums[b] + vec[g])
+                         - split_cost(a, sums[a]) - split_cost(b, sums[b]))
+                if delta < -eps:
+                    sums[a] -= vec[g]
+                    sums[b] += vec[g]
+                    assign[g] = a = b
+                    improved = True
+        for i, g in enumerate(order):
+            for h in order[i + 1:]:
+                a, b = assign[g], assign[h]
+                if a == b:
+                    continue
+                d = vec[h] - vec[g]
+                delta = (split_cost(a, sums[a] + d) + split_cost(b, sums[b] - d)
+                         - split_cost(a, sums[a]) - split_cost(b, sums[b]))
+                if delta < -eps:
+                    sums[a] += d
+                    sums[b] -= d
+                    assign[g], assign[h] = b, a
+                    improved = True
+        if not improved:
+            break
+
+    sessions_by_split = {s: [] for s in SPLIT_NAMES}
+    out = {s: [] for s in SPLIT_NAMES}
+    for g, name in enumerate(sessions):  # discovery order inside each split
+        sessions_by_split[assign[g]].append(name)
+        out[assign[g]].extend(by_session[name])
+    for s in SPLIT_NAMES:
+        if ratios[s] > 0 and not out[s]:
+            warnings.warn(f"Only {len(sessions)} session(s): the {s} split is empty.")
+    return out["train"], out["valid"], out["test"], sessions_by_split
 
 
 def discover_session_folders(input_dir):
-    """Recursively find session directories that contain both images/ and Annotations/."""
+    """Recursively find session directories that contain both images/ and labels/ (see copy_session_folders.py)."""
     sessions = []
     input_dir = os.path.abspath(input_dir)
 
@@ -673,105 +784,14 @@ def ensure_split_dirs(output_dir, split_name):
     return split_root
 
 
-def process_split_sessions(input_dir, output_dir, split_name, sessions, row_anchors):
-    """
-    Process a list of sessions and write split-specific files.
-    Returns split entries used to write list/cache files plus filtering stats.
-    """
-    split_root = ensure_split_dirs(output_dir, split_name)
-    entries = []
-    stats = Counter()
-
-    for session in sessions:
-        session_path = os.path.join(input_dir, session)
-        json_dir = os.path.join(session_path, "labels")
-        images_dir = os.path.join(session_path, "images")
-
-        if not os.path.isdir(json_dir) or not os.path.isdir(images_dir):
-            print(f"[{split_name}] Skipping {session}: missing labels or images folder")
-            continue
-
-        json_files = sorted(glob.glob(os.path.join(json_dir, "*.json")))
-        print(f"[{split_name}] Processing {session}: {len(json_files)} annotations")
-
-        for jf in json_files:
-            stats["json_seen"] += 1
-            basename = os.path.splitext(os.path.basename(jf))[0]
-
-            img_path = os.path.join(images_dir, basename + ".jpg")
-            if not os.path.exists(img_path):
-                img_path = os.path.join(images_dir, basename + ".png")
-            if not os.path.exists(img_path):
-                stats["missing_image"] += 1
-                continue
-
-            with open(jf) as f:
-                data = json.load(f)
-
-            img_h = data.get("imageHeight", IMG_HEIGHT)
-            img_w = data.get("imageWidth", IMG_WIDTH)
-            shapes = data.get("shapes", [])
-            if not shapes:
-                stats["empty_shapes"] += 1
-                continue
-
-            raw_out_name = f"{session}_{basename}"
-            out_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_out_name)
-
-            split_img_rel = f"{split_name}/images/{out_name}.jpg"
-            split_label_rel = f"{split_name}/labels/{out_name}.lines.json"
-            img_rel = f"images/{out_name}.jpg"
-            label_rel = f"labels/{out_name}.lines.json"
-
-            # Filter out images that have less than 2 lanes
-            if len(shapes) < 2:
-                stats["lt_2_raw_shapes"] += 1
-                continue
-
-            bin_label, seg_mask, points, slot_raw_pts, num_valid, slot_labels = process_one_image(
-                shapes, img_h, img_w, row_anchors
-            )
-            if sum(bin_label) < 2:
-                stats["lt_2_valid_slots_after_assignment"] += 1
-                continue
-            lines_payload = shapes_to_curvelanes_lines(shapes, img_width=img_w)
-
-            img = cv2.imread(img_path)
-            cv2.imwrite(os.path.join(output_dir, split_img_rel), img)
-            with open(os.path.join(output_dir, split_label_rel), "w") as f:
-                json.dump(lines_payload, f)
-
-            debug_img = draw_debug_image(
-                img,
-                bin_label,
-                points,
-                row_anchors,
-                slot_raw_pts,
-                slot_labels=slot_labels,
-                shapes=shapes,
-            )
-            cv2.imwrite(os.path.join(split_root, f"debug_vis/{out_name}.jpg"), debug_img)
-
-            entries.append({
-                "img_rel": img_rel,
-                "label_rel": label_rel,
-                "split_img_rel": split_img_rel,
-                "split_label_rel": split_label_rel,
-                "bin_label": bin_label,
-                "points": points.tolist(),
-                "num_valid": num_valid,
-            })
-            stats["written"] += 1
-
-    return entries, stats
-
-
 def collect_valid_samples_from_sessions(input_dir, sessions, row_anchors):
     """
-    Collect all valid samples from sessions without writing split files.
+    Collect and filter all samples from sessions without writing anything. This is the
+    only place samples are filtered, so every --split-mode sees the same images.
     Returns:
       - records: per-sample processed payloads for later split assignment/writing
-      - stats: filtering stats equivalent to process_split_sessions pre-write stage
+      - stats: filtering counters (json_seen, missing_image, empty_shapes,
+        lt_2_raw_shapes, lt_2_valid_slots_after_assignment)
     """
     records = []
     stats = Counter()
@@ -809,17 +829,17 @@ def collect_valid_samples_from_sessions(input_dir, sessions, row_anchors):
                 stats["empty_shapes"] += 1
                 continue
 
-            # # Filter out images that have less than 2 lanes
-            # if len(shapes) < 2:
-            #     stats["lt_2_raw_shapes"] += 1
-            #     continue
+            # Filter out images that have less than 2 lanes
+            if len(shapes) < 2:
+                stats["lt_2_raw_shapes"] += 1
+                continue
 
             bin_label, seg_mask, points, slot_raw_pts, num_valid, slot_labels = process_one_image(
                 shapes, img_h, img_w, row_anchors
             )
-            # if sum(bin_label) < 2:
-            #     stats["lt_2_valid_slots_after_assignment"] += 1
-            #     continue
+            if sum(bin_label) < 2:
+                stats["lt_2_valid_slots_after_assignment"] += 1
+                continue
 
             lines_payload = shapes_to_curvelanes_lines(shapes, img_width=img_w)
             class_ids = sorted(set(int(cid) for cid in lines_payload.get("LineClassIds", [])))
@@ -846,11 +866,12 @@ def collect_valid_samples_from_sessions(input_dir, sessions, row_anchors):
 
 def split_records_stratified_by_class(records, train_ratio, valid_ratio, seed=42):
     """
-    Stratified split by lane class presence (multi-label).
+    Image-level stratified split by lane class presence (multi-label), --split-mode stratified.
     Uses a greedy assignment to balance per-class presence counts across splits.
+    Frames of one session can land in different splits, so validation/test scores are
+    optimistic; prefer split_records_by_session_stratified.
     """
-    if train_ratio <= 0 or valid_ratio < 0 or train_ratio + valid_ratio >= 1:
-        raise ValueError("Need train_ratio > 0, valid_ratio >= 0, and train_ratio + valid_ratio < 1.")
+    _validate_ratios(train_ratio, valid_ratio)
 
     n_total = len(records)
     if n_total == 0:
@@ -924,6 +945,54 @@ def split_records_stratified_by_class(records, train_ratio, valid_ratio, seed=42
             current_class_counts[best_split][cid] += 1
 
     return split_records["train"], split_records["valid"], split_records["test"]
+
+
+def _class_presence(records):
+    counts = Counter()
+    for rec in records:
+        counts.update(set(rec.get("class_ids", [])))
+    return counts
+
+
+def print_split_class_balance(split_records):
+    """Print, per class, how many images contain it in each split (and the share of that class)."""
+    per_split = {s: _class_presence(recs) for s, recs in split_records.items()}
+    n_total = sum(len(recs) for recs in split_records.values())
+    if n_total == 0:
+        return
+    print(f"  {'':24}" + "".join(f"{s:>16}" for s in split_records))
+    row = "".join(f"{len(recs):>8} ({100 * len(recs) / n_total:4.1f}%)" for recs in split_records.values())
+    print(f"  {'images':24}{row}")
+    for cid in sorted(set().union(*per_split.values())):
+        total = sum(c[cid] for c in per_split.values())
+        name = ACTIVE_LANE_CLASSES[cid] if 0 <= cid < len(ACTIVE_LANE_CLASSES) else str(cid)
+        row = "".join(f"{per_split[s][cid]:>8} ({100 * per_split[s][cid] / total:4.1f}%)" for s in split_records)
+        print(f"  {name:24}{row}")
+
+
+def write_split_summary(args, split_records, sessions_by_split):
+    """Write <output_dir>/split_summary.json: mode, ratios, seed, per-split counts and sessions."""
+    os.makedirs(args.output_dir, exist_ok=True)
+    summary = {
+        "split_mode": args.split_mode,
+        "seed": args.seed,
+        "ratios": {"train": args.train_ratio, "valid": args.valid_ratio,
+                   "test": round(1.0 - args.train_ratio - args.valid_ratio, 6)},
+        "class_names": list(ACTIVE_LANE_CLASSES),
+        "splits": {},
+    }
+    for name, recs in split_records.items():
+        presence = _class_presence(recs)
+        summary["splits"][name] = {
+            "images": len(recs),
+            "images_per_class": {ACTIVE_LANE_CLASSES[c]: presence[c] for c in sorted(presence)},
+            "sessions": (sessions_by_split[name] if sessions_by_split is not None
+                         else sorted({rec["session"] for rec in recs})),
+        }
+    path = os.path.join(args.output_dir, "split_summary.json")
+    with open(path, "w") as f:
+        json.dump(summary, f, indent=2)
+    print(f"  Wrote split summary: {path}")
 
 
 def write_records_to_split(output_dir, split_name, records, row_anchors):
@@ -1023,19 +1092,21 @@ def write_cache_file(output_dir, split_name, entries):
 def main():
     parser = argparse.ArgumentParser(description="Convert LabelMe annotations to UFLDv2 format")
     parser.add_argument("--input-dir", required=True,
-                        help="Root directory containing session folders anywhere under it (each with images/ and Annotations/)")
+                        help="Root directory containing session folders anywhere under it (each with images/ and labels/; see copy_session_folders.py)")
     parser.add_argument("--output-dir", required=True,
                         help="Output directory for UFLDv2-formatted data")
     parser.add_argument("--num-lanes", type=int, default=6)
     parser.add_argument("--lane-width", type=int, default=16)
     parser.add_argument("--train-ratio", type=float, default=0.8,
-                        help="Train split ratio by session directories")
+                        help="Target share of images (and of each class) in train; test gets the rest")
     parser.add_argument("--valid-ratio", type=float, default=0.1,
-                        help="Validation split ratio by session directories")
+                        help="Target share of images (and of each class) in valid")
     parser.add_argument("--seed", type=int, default=42,
-                        help="Random seed for directory-level split")
+                        help="Random seed for the split")
     parser.add_argument("--split-mode", type=str, choices=["session", "stratified"], default="session",
-                        help="Split strategy: session=legacy whole-session split, stratified=class-balanced image-level split")
+                        help="Split strategy: session (default) = whole sessions per split, chosen so that "
+                             "image and per-class counts follow the ratios; stratified = class-balanced "
+                             "image-level split (frames of one session can span splits)")
     parser.add_argument("--include-stop-lines", action="store_true", default=False,
                         help="Include stop_line annotations")
     parser.add_argument("--class-mode", type=int, choices=[3, 8], default=8,
@@ -1059,68 +1130,46 @@ def main():
 
     sessions = discover_session_folders(args.input_dir)
 
+    # Both split modes filter the same way: collect + filter once, then assign splits.
+    all_records, base_stats = collect_valid_samples_from_sessions(
+        input_dir=args.input_dir,
+        sessions=sessions,
+        row_anchors=row_anchors,
+    )
+
+    sessions_by_split = None
     if args.split_mode == "session":
-        train_sessions, valid_sessions, test_sessions = split_sessions_by_ratio(
-            sessions,
+        print("\nSession split (whole sessions per split, stratified by lane class):")
+        train_records, valid_records, test_records, sessions_by_split = split_records_by_session_stratified(
+            all_records,
             train_ratio=args.train_ratio,
             valid_ratio=args.valid_ratio,
-            seed=args.seed
+            seed=args.seed,
         )
-
-        print("\nSession split (directory-level):")
-        print(f"  Train sessions: {len(train_sessions)}")
-        print(f"  Valid sessions: {len(valid_sessions)}")
-        print(f"  Test sessions : {len(test_sessions)}")
-
-        train_entries, train_stats = process_split_sessions(
-            input_dir=args.input_dir,
-            output_dir=args.output_dir,
-            split_name="train",
-            sessions=train_sessions,
-            row_anchors=row_anchors
-        )
-        valid_entries, valid_stats = process_split_sessions(
-            input_dir=args.input_dir,
-            output_dir=args.output_dir,
-            split_name="valid",
-            sessions=valid_sessions,
-            row_anchors=row_anchors
-        )
-        test_entries, test_stats = process_split_sessions(
-            input_dir=args.input_dir,
-            output_dir=args.output_dir,
-            split_name="test",
-            sessions=test_sessions,
-            row_anchors=row_anchors
-        )
-        all_stats = train_stats + valid_stats + test_stats
+        for name in SPLIT_NAMES:
+            print(f"  {name.capitalize():5} sessions: {len(sessions_by_split[name])}")
     else:
-        print("\nStratified split (image-level, class-balanced by presence):")
-        all_records, base_stats = collect_valid_samples_from_sessions(
-            input_dir=args.input_dir,
-            sessions=sessions,
-            row_anchors=row_anchors,
-        )
+        print("\nStratified split (image-level, class-balanced by presence; sessions may span splits):")
         train_records, valid_records, test_records = split_records_stratified_by_class(
             all_records,
             train_ratio=args.train_ratio,
             valid_ratio=args.valid_ratio,
             seed=args.seed,
         )
-        print(f"  Train records: {len(train_records)}")
-        print(f"  Valid records: {len(valid_records)}")
-        print(f"  Test records : {len(test_records)}")
+    split_records = {"train": train_records, "valid": valid_records, "test": test_records}
+    print_split_class_balance(split_records)
+    write_split_summary(args, split_records, sessions_by_split)
 
-        train_entries, train_write_stats = write_records_to_split(
-            args.output_dir, "train", train_records, row_anchors
-        )
-        valid_entries, valid_write_stats = write_records_to_split(
-            args.output_dir, "valid", valid_records, row_anchors
-        )
-        test_entries, test_write_stats = write_records_to_split(
-            args.output_dir, "test", test_records, row_anchors
-        )
-        all_stats = base_stats + train_write_stats + valid_write_stats + test_write_stats
+    train_entries, train_write_stats = write_records_to_split(
+        args.output_dir, "train", train_records, row_anchors
+    )
+    valid_entries, valid_write_stats = write_records_to_split(
+        args.output_dir, "valid", valid_records, row_anchors
+    )
+    test_entries, test_write_stats = write_records_to_split(
+        args.output_dir, "test", test_records, row_anchors
+    )
+    all_stats = base_stats + train_write_stats + valid_write_stats + test_write_stats
 
     write_split_files(args.output_dir, "train", train_entries)
     write_split_files(args.output_dir, "valid", valid_entries)

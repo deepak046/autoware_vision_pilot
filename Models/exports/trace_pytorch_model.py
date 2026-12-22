@@ -1,11 +1,11 @@
 #!/usr/bin/python3
 import torch
 from argparse import ArgumentParser
-from Models.model_components.ego_lanes_network import UNetPlusPlusNetwork
+from Models.model_components.ego_lanes_network import EgoLanesNetwork
 from Models.inference.ego_lanes_lite_infer import EgoLanesLiteInferModel
 
 ##
-## Example Usage: "python3 traced_script_module_save.py -n EgoLanes -p _checkpoint_file_.pth  -o _output_trace_file.pt"
+## Example Usage: "python3 -m Models.exports.trace_pytorch_model -n EgoLanes -p _checkpoint_file_.pth  -o _output_trace_file.pt"
 ##
 
 def main(): 
@@ -41,10 +41,7 @@ def main():
     input_shape = (1, 3, 320, 640)
     if (model_name == 'EgoLanes'):
         print('Processing EgoLanes Network')
-        # model = EgoLanesNetwork()
-        # model.load_state_dict(torch.load(model_checkpoint_path, weights_only=True, map_location=device))
-        model = UNetPlusPlusNetwork()
-        model.load_state_dict(torch.load(model_checkpoint_path, weights_only=True, map_location=device))
+        model = EgoLanesNetwork()
     elif (model_name == 'EgoLanesLite'):
         print('Processing EgoLanesLite Network')
         if args.config is None:
@@ -62,14 +59,19 @@ def main():
     else:
         raise Exception("Model name not specified correctly, please check")
     
-    # Loading Pytorch checkpoint
+    # Loading Pytorch checkpoint (same formats as convert_pytorch_to_onnx: a bare state dict,
+    # or a dict holding the model / its state dict under 'model')
     if model_name != 'EgoLanesLite':
         print('Loading Network')
         if(len(model_checkpoint_path) > 0):
-                model.load_state_dict(torch.load \
-                    (model_checkpoint_path, weights_only=True, map_location=device))
+            checkpoint = torch.load(model_checkpoint_path, weights_only=False, map_location=device)
+            if isinstance(checkpoint, dict) and 'model' in checkpoint:
+                checkpoint = checkpoint['model']
+                if hasattr(checkpoint, 'state_dict'):
+                    checkpoint = checkpoint.state_dict()
+            model.load_state_dict(checkpoint)
         else:
-            raise ValueError('No path to checkpiont file provided in class initialization')
+            raise ValueError('No path to checkpoint file provided')
     model = model.to(device)
     model = model.eval()
 
@@ -86,4 +88,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main()

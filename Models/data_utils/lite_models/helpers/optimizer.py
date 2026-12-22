@@ -32,7 +32,11 @@ def build_scheduler(cfg_sch, optimizer, train_cfg, steps_per_epoch):
 
     if train_mode == "epoch":
         training_epochs = train_cfg.get("max_epochs", 10)
-        total_steps = training_epochs * steps_per_epoch
+        # The scheduler steps once per optimizer update, i.e. every `grad_accum_steps`
+        # micro-batches (the trainer resets its micro-batch counter each epoch).
+        grad_accum_steps = max(1, int(train_cfg.get("grad_accum_steps", 1)))
+        optimizer_steps_per_epoch = max(1, steps_per_epoch // grad_accum_steps)
+        total_steps = training_epochs * optimizer_steps_per_epoch
     elif train_mode == "steps":
         total_steps = train_cfg.get("max_steps", 150000)
     else:

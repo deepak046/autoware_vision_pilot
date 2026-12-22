@@ -33,6 +33,7 @@ sys.path.append('..')
 from Models.model_components.ego_lanes_network import EgoLanesNetwork
 
 LITE_MODELS = {"EgoLanesLite"}
+ONNX_OPSET = 18
 
 
 def _build_lite_model(model_name, config_path, checkpoint_path, device):
@@ -147,13 +148,17 @@ def main():
     # ------------------------------------------------------------------
     # Export to ONNX
     # ------------------------------------------------------------------
-    print('Converting model to ONNX at FP32 and exporting')
+    # Opset 18 with the dynamo exporter (torch>=2.9 default; needs onnxscript): the trained
+    # models in runs/ were exported this way with torch 2.10. Requesting 17 makes the exporter
+    # build 18 and then try a down-conversion that fails for these networks.
+    print(f'Converting model to ONNX (opset {ONNX_OPSET}) at FP32 and exporting')
     torch.onnx.export(
         model,
         input_data,
         onnx_model_path,
         export_params=True,
-        opset_version=17,
+        opset_version=ONNX_OPSET,
+        dynamo=True,
         do_constant_folding=True,
         input_names=['input'],
         output_names=['output'],
@@ -166,6 +171,9 @@ def main():
     # Validate
     ONNX_network = onnx.load(onnx_model_path)
     onnx.checker.check_model(ONNX_network)
+    opset = {o.domain: o.version for o in ONNX_network.opset_import}.get("", None)
+    if opset != ONNX_OPSET:
+        raise RuntimeError(f"Exported model has opset {opset}, expected {ONNX_OPSET}")
     print(f'Checks passed - export complete: {onnx_model_path}')
 
 if __name__ == '__main__':

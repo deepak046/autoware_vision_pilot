@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 
 import argparse
+import copy
 from pathlib import Path
-from sympy import true
 import torch
 import numpy as np
 import cv2
 
 from Models.training.ego_lanes_lite_trainer import EgoLanesLiteTrainer
 from Models.data_utils.lite_models.helpers.lanes import validate_lanes
-from Models.data_utils.lite_models.helpers.training import set_global_seed
+from Models.data_utils.lite_models.helpers.training import load_yaml, set_global_seed
 from Models.exports.lite_models.helpers import ensure, EGOLANESLITE_DEFAULT_CONFIG
 import onnxruntime as ort
 
@@ -37,26 +37,85 @@ class ONNXWrapper:
 # MAIN
 # ============================================================
 
+def build_eval_config(args):
+    """
+    Evaluation config. With --config the training YAML defines the network, the validation
+    transforms and the dataset roots (so results match the trainer's validation); without it
+    the legacy defaults in helpers.EGOLANESLITE_DEFAULT_CONFIG are used. Explicit CLI flags
+    override either.
+    """
+    if args.config:
+        cfg = copy.deepcopy(load_yaml(args.config))
+    else:
+        cfg = copy.deepcopy(EGOLANESLITE_DEFAULT_CONFIG)
+
+    # Evaluation only: no output dirs, no W&B, no training set, never resume optimizer state.
+    exp = cfg.setdefault("experiment", {})
+    exp["name"] = "val"
+    exp.setdefault("wandb", {})["enabled"] = False
+    exp["device"] = args.device
+    ds = cfg.setdefault("dataset", {})
+    ds["training_sets"] = []
+    if args.datasets:
+        ds["validation_sets"] = args.datasets
+    if not ds.get("validation_sets"):
+        raise ValueError("No datasets to evaluate: pass --datasets or set dataset.validation_sets in --config")
+    if args.curvelanes_root:
+        ds["curvelanes_root"] = args.curvelanes_root
+    if args.tusimple_root:
+        ds["tusimple_root"] = args.tusimple_root
+
+    rescaling = ds.setdefault("augmentations", {}).setdefault("rescaling", {})
+    if args.height is not None:
+        rescaling["height"] = args.height
+    if args.width is not None:
+        rescaling["width"] = args.width
+
+    net = cfg.setdefault("network", {})
+    if args.backbone is not None:
+        net.setdefault("backbone", {})["type"] = args.backbone
+    if args.output_stride is not None:
+        net.setdefault("backbone", {})["output_stride"] = args.output_stride
+    if args.decoder_channels is not None:
+        net.setdefault("decoder", {})["deeplabv3plus_decoder_channels"] = args.decoder_channels
+    if args.head_upsampling is not None:
+        net.setdefault("head", {})["head_upsampling"] = args.head_upsampling
+
+    if args.batch_size is not None:
+        cfg.setdefault("dataloader", {})["batch_size_val"] = args.batch_size
+    cfg["checkpoint"] = {"load_from": None, "strict_load": True}
+    return cfg
+
+
 @torch.no_grad()
 def main():
 
-    ap = argparse.ArgumentParser("EgoLanes Lite evaluation (checkpoint-based)")
+    ap = argparse.ArgumentParser("EgoLanes Lite evaluation (checkpoint- or ONNX-based)")
 
-    # Required
+    # Model
+    ap.add_argument("--config", "-c", help="training YAML (network, validation transforms, dataset roots)")
     ap.add_argument("--checkpoint", help=".pth checkpoint")
     ap.add_argument("--onnx", help=".onnx model (overrides checkpoint)")
-    ap.add_argument("--datasets", nargs="+", required=True)
 
-    # Network override
-    ap.add_argument("--backbone", default="efficientnet_b1")
-    ap.add_argument("--output-stride", type=int, default=16)
-    ap.add_argument("--decoder-channels", type=int, default=64)
-    ap.add_argument("--head-upsampling", type=int, default=1)
+    # Data
+    ap.add_argument("--datasets", nargs="+", default=None,
+                    help="validation sets (default: dataset.validation_sets from --config)")
+    ap.add_argument("--curvelanes-root", default=None, help="override dataset.curvelanes_root")
+    ap.add_argument("--tusimple-root", default=None, help="override dataset.tusimple_root")
 
-    # Resize
-    ap.add_argument("--height", type=int, default=320)
-    ap.add_argument("--width", type=int, default=640)
-    ap.add_argument("--batch-size", type=int, default=1)
+    # Network overrides (default: from --config, or the legacy defaults without it)
+    ap.add_argument("--backbone", default=None)
+    ap.add_argument("--output-stride", type=int, default=None)
+    ap.add_argument("--decoder-channels", type=int, default=None)
+    ap.add_argument("--head-upsampling", type=int, default=None)
+
+    # Resize overrides
+    ap.add_argument("--height", type=int, default=None)
+    ap.add_argument("--width", type=int, default=None)
+    ap.add_argument("--batch-size", type=int, default=None,
+                    help="validation batch size (default: as in training, dataloader.batch_size_val or 4). "
+                         "The loss is a mean of batch means with a batch-pooled Dice term, so it only "
+                         "matches training validation at the same batch size")
 
     # Runtime
     ap.add_argument("--device", default="cuda")
@@ -64,26 +123,18 @@ def main():
     ap.add_argument("--viz", type=int, default=10)
 
     args = ap.parse_args()
+    if args.device.startswith("cuda") and not torch.cuda.is_available():
+        print("[INFO] CUDA not available; using CPU")
+        args.device = "cpu"
     device = torch.device(args.device)
 
     # ============================================================
     # Build config
     # ============================================================
 
-    cfg = EGOLANESLITE_DEFAULT_CONFIG.copy()
+    cfg = build_eval_config(args)
 
-    cfg["dataset"]["validation_sets"] = args.datasets
-    cfg["dataset"]["augmentations"]["rescaling"]["height"] = args.height
-    cfg["dataset"]["augmentations"]["rescaling"]["width"] = args.width
-
-    cfg["network"]["backbone"]["type"] = args.backbone
-    cfg["network"]["backbone"]["output_stride"] = args.output_stride
-    cfg["network"]["decoder"]["deeplabv3plus_decoder_channels"] = args.decoder_channels
-    cfg["network"]["head"]["head_upsampling"] = args.head_upsampling
-
-    cfg["dataloader"]["batch_size_val"] = args.batch_size
-
-    set_global_seed(cfg["experiment"]["seed"])
+    set_global_seed(cfg["experiment"].get("seed", 42))
 
     # ============================================================
     # Backend selection
@@ -92,6 +143,14 @@ def main():
     if args.onnx:
         print("[INFO] Using ONNX backend")
         model = ONNXWrapper(args.onnx, device=args.device)
+
+        # Exported models have a fixed H x W (only the batch axis is dynamic), so evaluate
+        # at that size instead of the native-resolution validation used during training.
+        shape = model.session.get_inputs()[0].shape
+        if isinstance(shape[2], int) and isinstance(shape[3], int):
+            rescaling = cfg["dataset"]["augmentations"]["rescaling"]
+            rescaling.update(enabled=True, mode="fixed_resize", height=shape[2], width=shape[3])
+            print(f"[INFO] ONNX input is {shape[3]}x{shape[2]}; validation images are resized to it")
 
         trainer = EgoLanesLiteTrainer(cfg)
         val_loaders = trainer.val_loaders
@@ -128,6 +187,10 @@ def main():
             device=device,
             dataset_name=ds_name,
             vis_count=args.viz,
+            # same decision rule as EgoLanesLiteTrainer validation
+            pred_use_sigmoid=True,
+            pred_threshold=0.5,
+            pred_use_argmax=False,
         )
 
         print(f"Mean IoU  : {results['mean_iou']:.4f}")

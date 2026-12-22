@@ -15,18 +15,21 @@ from Models.data_utils.lite_models.dataloaders.BaseDataset import BaseDataset
 """
 CurveLanes Dataset (processed version).
 
-Expected structure:
+Expected structure (written by process_curvelanes.py):
 
-CurveLanes/processed/
-├── image/            (*.jpg)
-├── mask/             (*.png)
-├── visualization/
-└── drivable_path.json
+<curvelanes_root>/                  (if its name is not "processed", "<root>/processed" is used)
+├── annotated_lane_classes.json     (per-image lane classes, used by the weighted sampler)
+├── splits.json                     ({"train": [...], "valid": [...]}: train/val assignment from
+│                                    the converter, e.g. its session split; see _build_file_list)
+└── CURVELANES/
+    ├── image/            (*.jpg)
+    ├── mask/             (*.png, RGB, one colour per lane class)
+    └── visualization/
 
 Each image must have a corresponding mask with the same basename.
 Example:
-    image/000123.jpg
-    mask/000123.png
+    CURVELANES/image/000123.jpg
+    CURVELANES/mask/000123.png
 """
 
 LANE_CLASSES_8 = [
@@ -83,6 +86,11 @@ class CurveLanesDataset(BaseDataset):
         # Dict of annotated lane classes within each image
         if annotated_lane_classes is not None:
             self.annotated_lane_classes = annotated_lane_classes
+        else:
+            meta_path = os.path.join(self.root, "annotated_lane_classes.json")
+            if os.path.isfile(meta_path):
+                with open(meta_path, "r") as f:
+                    self.annotated_lane_classes = json.load(f)
 
         # ---- Build file list ----
         self.samples = self._build_file_list()
@@ -90,19 +98,38 @@ class CurveLanesDataset(BaseDataset):
     # ------------------------------------------------------------
     # Build file list 
     # ------------------------------------------------------------
+    def _load_split_map(self) -> Optional[Dict[str, str]]:
+        """Image file name -> "train" | "valid", from <root>/splits.json (None if absent)."""
+        path = os.path.join(self.root, "splits.json")
+        if not os.path.isfile(path):
+            return None
+        with open(path, "r") as f:
+            payload = json.load(f)
+        split_map = {}
+        for split_name, names in payload.items():
+            for name in names:
+                split_map[name] = split_name
+        return split_map
+
     def _build_file_list(self) -> List[Tuple[str, str]]:
-
-        MAX_VAL_SAMPLES = 2000       #limit max number of validation samples to 500 (otherwise they would be )
-
         """
-        Build file list for CurveLanes dataset.:
-            - Sort all frames deterministically
-            - Every 10th sample goes to validation
-            - The rest goes to training
+        Build file list for CurveLanes dataset.
+
+        With <root>/splits.json (written by process_curvelanes.py), the converter's assignment
+        is used: its "train" images form the train split, its "valid" images the val split.
+        With the default --split-mode session no recording session appears in both.
+
+        Without splits.json (datasets processed before it existed), frames are sorted and every
+        10th one goes to validation. Neighbouring frames of one session then land in both
+        splits, so validation scores are optimistic.
+
+        Validation is capped at MAX_VAL_SAMPLES: taken evenly across the split with splits.json
+        (so every validation session stays represented), the first ones without it (as before).
 
         Returns:
             samples: list[(img_path, gt_path)]
         """
+        MAX_VAL_SAMPLES = 2000
 
         print(
             f"[CurveLanesDataset] Building file list for split='{self.split}', "
@@ -117,42 +144,52 @@ class CurveLanesDataset(BaseDataset):
         if not os.path.isdir(mask_root):
             raise FileNotFoundError(f"Missing mask directory: {mask_root}")
 
-        # --------------------------------------------------
-        # Collect and sort all images
-        # --------------------------------------------------
-        img_files = sorted(
-            glob.glob(os.path.join(image_root, "*.jpg"))
-        )
-
+        img_files = sorted(glob.glob(os.path.join(image_root, "*.jpg")))
         if len(img_files) == 0:
             raise RuntimeError(f"[CurveLanesDataset] No images found in {image_root}")
-
         print(f"[CurveLanesDataset] Found {len(img_files)} images total.")
 
+        split_map = self._load_split_map()
+        if split_map is None:
+            print(
+                f"[CurveLanesDataset] WARNING: no splits.json in {self.root}; using every 10th "
+                "frame for validation. Re-run process_curvelanes.py to use the converter's split."
+            )
+        else:
+            print("[CurveLanesDataset] Using the converter's train/valid split from splits.json.")
+        wanted = "train" if self.split == "train" else "valid"
+
         samples = []
-
-        # --------------------------------------------------
-        # Deterministic split
-        # --------------------------------------------------
+        unassigned = 0
         for idx, img_path in enumerate(img_files):
-
-            basename = os.path.splitext(os.path.basename(img_path))[0]
+            name = os.path.basename(img_path)
+            basename = os.path.splitext(name)[0]
             gt_path = os.path.join(mask_root, f"{basename}.png")
 
             if not os.path.isfile(gt_path):
                 print(f"[CurveLanesDataset] WARNING: Missing GT mask for {img_path}")
                 continue
 
-            is_val = (idx % 10 == 0)
+            if split_map is None:
+                split_name = "valid" if idx % 10 == 0 else "train"
+            else:
+                split_name = split_map.get(name)
+                if split_name is None:
+                    unassigned += 1
+                    continue
 
-            if self.split == "train" and not is_val:
+            if split_name == wanted:
                 samples.append((img_path, gt_path))
 
-            elif self.split == "val" and is_val and (len(samples) < MAX_VAL_SAMPLES):
-                #cap validation samples to MAX_VAL_SAMPLES
-                samples.append((img_path, gt_path))
-            
+        if unassigned:
+            print(f"[CurveLanesDataset] WARNING: {unassigned} image(s) are not in splits.json and were skipped.")
 
+        if self.split != "train" and len(samples) > MAX_VAL_SAMPLES:
+            if split_map is None:
+                samples = samples[:MAX_VAL_SAMPLES]  # unchanged legacy behaviour
+            else:
+                keep = np.linspace(0, len(samples) - 1, MAX_VAL_SAMPLES).round().astype(int)
+                samples = [samples[i] for i in keep]
 
         print(
             f"[CurveLanesDataset] Loaded {len(samples)} samples for split='{self.split}'."
@@ -210,6 +247,11 @@ class CurveLanesDataset(BaseDataset):
         """
         if min_weight <= 0:
             raise ValueError(f"[CurveLanesDataset] min_weight must be > 0, got {min_weight}")
+        if not self.annotated_lane_classes:
+            print(
+                f"[CurveLanesDataset] WARNING: no annotated_lane_classes.json in {self.root}; "
+                "every sample gets min_weight, so weighted sampling has no effect."
+            )
 
         raw_weights: Dict[int, float] = {}
         for class_name, weight in class_weights.items():

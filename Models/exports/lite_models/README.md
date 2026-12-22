@@ -1,113 +1,37 @@
-# Lite Models Evaluation
-
-This section describes how to evaluate Lite models using either:
-
-- PyTorch checkpoints (`.pth`)
-- Exported ONNX models (`.onnx`)
-
-You can freely adjust `--height` and `--width` depending on:
-
-- Dataset resolution  
-- Model configuration  
-- Desired evaluation scale  
-
-All results are saved by default in:
-
-```
-runs/eval/
-```
-
-You can override this by specifying a custom output directory:
-
-```
---out_dir <path>
-```
-
----
-
 # EgoLanesLite Evaluation
 
-**Used for lane detection benchmarks.**
+`eval_egolaneslite.py` evaluates a trained EgoLanesLite model on lane-detection validation sets
+and reports loss, mean IoU, pixel accuracy and per-class IoU. Run it from the repository root.
 
-### Evaluate using PyTorch checkpoint
+## With the training config (recommended)
 
-```bash
-python Models/exports/lite_models/eval_egolaneslite.py \
-    --checkpoint /path/to/egolaneslite.pth \
-    --datasets TUSimple CurveLanes \
-    --height 320 --width 640
-```
-
-### Evaluate using ONNX model
+The training YAML defines the network, the validation transforms and the dataset roots, so the
+results match the validation step of training:
 
 ```bash
-python Models/exports/lite_models/eval_egolaneslite.py \
-    --onnx /path/to/egolaneslite.onnx \
-    --datasets TUSimple CurveLanes \
-    --height 320 --width 640
+python -m Models.exports.lite_models.eval_egolaneslite \
+    --config Models/config/EgoLanesLite.yaml \
+    --checkpoint /path/to/checkpoints/best.pth \
+    --out_dir runs/eval/egolaneslite
 ```
 
----
-
-# Scene3DLite Evaluation
-
-**Used for depth / 3D evaluation on supported datasets.**
-
-### Evaluate using PyTorch checkpoint
+Evaluate an exported ONNX model instead (validation images are resized to the model's fixed
+input size, e.g. 800x416, so numbers can differ slightly from native-resolution validation):
 
 ```bash
-python Models/exports/lite_models/eval_scene3dlite.py \
-    --checkpoint /path/to/scene3dlite.pth \
-    --datasets TUSimple CurveLanes \
-    --height 320 --width 640
+python -m Models.exports.lite_models.eval_egolaneslite \
+    --config Models/config/EgoLanesLite.yaml \
+    --onnx /path/to/exports/ego_lanes_lite.onnx
 ```
 
-### Evaluate using ONNX model
+## Options
 
-```bash
-python Models/exports/lite_models/eval_scene3dlite.py \
-    --onnx /path/to/scene3dlite.onnx \
-    --datasets TUSimple CurveLanes \
-    --height 320 --width 640
-```
+- `--datasets curvelanes tusimple`: datasets to evaluate (default: `dataset.validation_sets`).
+- `--curvelanes-root`, `--tusimple-root`: override the dataset roots from the config.
+- `--height`, `--width`, `--backbone`, `--output-stride`, `--decoder-channels`, `--head-upsampling`:
+  override the config. Without `--config`, the legacy defaults in `helpers.py`
+  (`EGOLANESLITE_DEFAULT_CONFIG`, a 3-channel DeepLabV3+) are used.
+- `--batch-size` (default: the validation batch size of the training config, `dataloader.batch_size_val` or 4, so the loss matches training validation), `--device` (default `cuda`, falls back to CPU).
+- `--viz N`: save N overlay images to `--out_dir` (default `runs/eval/egolanes_lite_eval`).
 
----
-
-# SceneSegLite Evaluation
-
-**Used for semantic segmentation benchmarks.**
-
-### Evaluate using PyTorch checkpoint
-
-```bash
-python Models/exports/lite_models/eval_sceneseglite.py \
-    --checkpoint /path/to/sceneseglite.pth \
-    --datasets acdc mapillary \
-    --height 320 --width 640
-```
-
-### Evaluate using ONNX model
-
-```bash
-python Models/exports/lite_models/eval_sceneseglite.py \
-    --onnx /path/to/sceneseglite.onnx \
-    --datasets acdc mapillary \
-    --height 320 --width 640
-```
-
----
-
-# Available Datasets
-
-Supported datasets include:
-
-- `acdc`
-- `mapillary`
-- `muses`
-- `idda`
-- `bdd100k`
-- `cityscapes`
-- `curvelanes` (lane detection)
-- `tusimple` (lane detection)
-
-> Height and width should be selected according to the dataset resolution and the model configuration used during training.
+Predictions use sigmoid > 0.5 per class channel, as in training validation.
