@@ -1,14 +1,11 @@
 #!/usr/bin/python3
 import torch
 from argparse import ArgumentParser
-from Models.model_components.scene_seg_network import SceneSegNetwork
-from Models.model_components.scene_3d_network import Scene3DNetwork
-from Models.model_components.domain_seg_network import DomainSegNetwork
-from Models.model_components.ego_lanes_network import EgoLanesNetwork, UNetPlusPlusNetwork
+from Models.model_components.ego_lanes_network import UNetPlusPlusNetwork
 from Models.inference.ego_lanes_lite_infer import EgoLanesLiteInferModel
 
 ##
-## Example Usage: "python3 traced_script_module_save.py -n SceneSeg -p _checkpoint_file_.pth  -o _output_trace_file.pt"
+## Example Usage: "python3 traced_script_module_save.py -n EgoLanes -p _checkpoint_file_.pth  -o _output_trace_file.pt"
 ##
 
 def main(): 
@@ -42,24 +39,12 @@ def main():
     # Instantiating Model and setting to evaluation mode
     model = 0
     input_shape = (1, 3, 320, 640)
-    if(model_name == 'SceneSeg'):
-        print('Processing SceneSeg Network')
-        model = SceneSegNetwork()
-    elif (model_name == 'Scene3D'):
-        print('Processing Scene3D Network')
-        sceneSegNetwork = SceneSegNetwork()
-        model = Scene3DNetwork(sceneSegNetwork)
-    elif (model_name == 'EgoLanes'):
-        print('Processing EgoPath Network')
-        sceneSegNetwork = SceneSegNetwork()
+    if (model_name == 'EgoLanes'):
+        print('Processing EgoLanes Network')
         # model = EgoLanesNetwork()
         # model.load_state_dict(torch.load(model_checkpoint_path, weights_only=True, map_location=device))
         model = UNetPlusPlusNetwork()
         model.load_state_dict(torch.load(model_checkpoint_path, weights_only=True, map_location=device))
-    elif (model_name == 'DomainSeg'):
-        print('Processing DomainSeg Network')
-        sceneSegNetwork = SceneSegNetwork()
-        model = DomainSegNetwork(sceneSegNetwork)
     elif (model_name == 'EgoLanesLite'):
         print('Processing EgoLanesLite Network')
         if args.config is None:
@@ -101,4 +86,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main()

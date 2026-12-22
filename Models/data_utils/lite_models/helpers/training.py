@@ -8,15 +8,8 @@ import torch
 from torch.utils.data import DataLoader
 from typing import Optional
 
-from Models.data_utils.lite_models.dataloaders.ACDCDataset import ACDCDataset
-from Models.data_utils.lite_models.dataloaders.MapillaryDataset import MapillaryDataset
-from Models.data_utils.lite_models.dataloaders.MUSESDataset import MUSESDataset
-from Models.data_utils.lite_models.dataloaders.IDDADataset import IDDADataset
-from Models.data_utils.lite_models.dataloaders.BDD100KDataset import BDD100KDataset
-from Models.data_utils.lite_models.dataloaders.CityscapesDataset import CityscapesDataset
 from Models.data_utils.lite_models.dataloaders.CurveLanesDataset import CurveLanesDataset
 from Models.data_utils.lite_models.dataloaders.TUSimpleDataset import TUSimpleDataset
-from Models.data_utils.lite_models.dataloaders.IDDADataset import IDDADataset
 
 
 def load_yaml(path: str):
@@ -84,28 +77,7 @@ def build_single_dataset(name: str, dataset_root: str, aug_cfg: dict, mode: str,
     if data_type not in ["SEGMENTATION", "DEPTH", "LANE_DETECTION"]:
         raise ValueError(f"Unsupported data_type '{data_type}' in build_single_dataset()")
 
-    if name == "acdc":
-        return ACDCDataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-
-    elif name == "mapillary":
-        return MapillaryDataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-    
-    elif name == "muses":
-        return MUSESDataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-
-    elif name == "idda" or name == "iddav2":
-        return IDDADataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-
-    elif name == "carla":
-        return CarlaDataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-
-    elif name == "bdd100k":
-        return BDD100KDataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-    
-    elif name == "cityscapes":
-        return CityscapesDataset(dataset_root, aug_cfg=aug_cfg, mode=mode, data_type=data_type, pseudo_labeling=pseudo_labeling)
-    
-    elif name == "curvelanes":
+    if name == "curvelanes":
         annotated_lane_classes_path = os.path.join(dataset_root, "annotated_lane_classes.json")
         annotated_lane_classes = None
         if os.path.isfile(annotated_lane_classes_path):

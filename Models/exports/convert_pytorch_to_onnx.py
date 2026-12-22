@@ -5,7 +5,7 @@
 Convert PyTorch models to ONNX format.
 
 Supported models:
-  SceneSeg, Scene3D, DomainSeg, AutoSpeed, EgoLanes, AutoSteer, EgoLanesLite
+  EgoLanes, EgoLanesLite
 
 EgoLanesLite requires a YAML config (--config / -c) to reconstruct the
 architecture from training settings.
@@ -30,12 +30,7 @@ import onnx
 from argparse import ArgumentParser
 import sys
 sys.path.append('..')
-from Models.model_components.scene_seg_network import SceneSegNetwork
-from Models.model_components.scene_3d_network import Scene3DNetwork
-from Models.model_components.domain_seg_network import DomainSegNetwork
-from Models.model_components.auto_speed_network import AutoSpeedNetwork
 from Models.model_components.ego_lanes_network import EgoLanesNetwork
-from Models.model_components.auto_steer_network import AutoSteerNetwork
 
 LITE_MODELS = {"EgoLanesLite"}
 
@@ -67,8 +62,7 @@ def main():
 
     parser = ArgumentParser()
     parser.add_argument("-n", "--name", dest="network_name", required=True,
-                        help="name of the network to export: SceneSeg | Scene3D | "
-                             "DomainSeg | AutoSpeed | EgoLanes | AutoSteer | EgoLanesLite")
+                        help="name of the network to export: EgoLanes | EgoLanesLite")
 
     parser.add_argument("-p", "--model_checkpoint_path", dest="model_checkpoint_path", required=True,
                         help="path to pytorch checkpoint file to load model dict")
@@ -102,31 +96,13 @@ def main():
         )
         skip_legacy_load = True
 
-    elif model_name == 'SceneSeg':
-        print('Processing SceneSeg Network')
-        model = SceneSegNetwork()
-    elif model_name == 'Scene3D':
-        print('Processing Scene3D Network')
-        sceneSegNetwork = SceneSegNetwork()
-        model = Scene3DNetwork(sceneSegNetwork)
-    elif model_name == 'DomainSeg':
-        print('Processing DomainSeg Network')
-        sceneSegNetwork = SceneSegNetwork()
-        model = DomainSegNetwork(sceneSegNetwork)
-    elif model_name == 'AutoSpeed':
-        print('Processing AutoSpeed Network')
-        autospeed_builder = AutoSpeedNetwork()
-        model = autospeed_builder.build_model(version='n', num_classes=4)
     elif model_name == 'EgoLanes':
         print('Processing EgoLanes Network')
         model = EgoLanesNetwork()
-    elif model_name == 'AutoSteer':
-        print('Processing AutoSteer Network')
-        model = AutoSteerNetwork()
     else:
         raise Exception(
             f"Unknown model name '{model_name}'. "
-            f"Supported: SceneSeg, Scene3D, DomainSeg, AutoSpeed, EgoLanes, AutoSteer, EgoLanesLite"
+            f"Supported: EgoLanes, EgoLanesLite"
         )
 
     # ------------------------------------------------------------------
@@ -152,12 +128,7 @@ def main():
     # Determine input shape (legacy models)
     # ------------------------------------------------------------------
     if input_shape is None:
-        if model_name == 'AutoSpeed':
-            input_shape = (1, 3, 640, 640)
-        elif model_name == 'AutoSteer':
-            input_shape = (1, 6, 80, 160)
-        else:
-            input_shape = (1, 3, 320, 640)
+        input_shape = (1, 3, 320, 640)
 
     print(f'Input shape: {input_shape}')
     input_data = torch.randn(input_shape, device=device)

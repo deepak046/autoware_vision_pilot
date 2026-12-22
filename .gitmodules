@@ -1,3 +1,0 @@
-[submodule "VisionPilot/Simulation/CARLA/Zenoh/zenoh_carla_bridge"]
-	path = VisionPilot/Simulation/CARLA/Zenoh/zenoh_carla_bridge
-	url = https://github.com/evshary/zenoh_carla_bridge.git
