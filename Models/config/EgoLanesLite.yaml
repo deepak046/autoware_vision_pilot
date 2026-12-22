@@ -1,11 +1,11 @@
 experiment:
-  name: "complete_unet_9class_fcn_skip_cbam_batch8_sigmoid_0.5_cross"
-  output_dir: "runs/training/EgoLanesLite_9class_strat_compandgopro_w_sampler/"
+  name: "complete_unet_8class_fcn_skip_cbam_batch8_sigmoid_0.5_cross"
+  output_dir: "runs/training/EgoLanesLite_8class_strat_compandgopro_w_sampler/"
   seed: 42
   device: "cuda"    # "cuda", "cuda:0", or "cpu"
   wandb:
     enabled: true
-    project_name: "EgoLanesLite_9class_strat_compandgopro_w_sampler"     #it is fixed from the account
+    project_name: "EgoLanesLite_8class_strat_compandgopro_w_sampler"     #it is fixed from the account
 
 checkpoint:
   load_from:   # path to checkpoint to load before training
@@ -24,7 +24,7 @@ dataset:
       enabled: true
       top_px: 160      # crop sky
       bottom_px: 120   # crop car hood
-    output_channels: 9
+    output_channels: 8      # 8 = lane-type taxonomy (default), 3 = egoleft/egoright/other
     normalize:
       enabled: true
       mean: [0.485, 0.456, 0.406]   # imagenet mean, RGB ORDER  
@@ -116,7 +116,6 @@ dataloader:
       curb_line: 1.4
       stop_line: 2.0
       invisible_line: 4.0
-      Occluded_curb_lines: 8.0
 
 training:
   mode: "epoch"        # "epoch" or "steps" 
@@ -209,4 +208,4 @@ network:
     head_upsampling: 4
     head_kernel_size: 3
 
-  output_channels: 9
+  output_channels: 8      # must match dataset.augmentations.output_channels

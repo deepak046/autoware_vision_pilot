@@ -23,19 +23,9 @@ LANE_CLASSES_8 = [
     "stop_line",
     "invisible_line",
 ]
-LANE_CLASSES_9 = [
-    "continuous_white_line",
-    "continuous_yellow_line",
-    "dashed_white_line",
-    "double_white_lines",
-    "double_yellow_lines",
-    "curb_line",
-    "stop_line",
-    "invisible_line",
-    "Occluded_curb_lines",
-]
-# Dataset preprocessing uses the 9-class taxonomy by default.
-LANE_CLASSES = list(LANE_CLASSES_9)
+# Dataset preprocessing uses the 8-class taxonomy. Labels outside it
+# (e.g. Occluded_curb_lines) fall back to invisible_line.
+LANE_CLASSES = list(LANE_CLASSES_8)
 LANE_CLASS_TO_ID = {name: i for i, name in enumerate(LANE_CLASSES)}
 # RGB colors for semantic id 1..N (background 0 = black), aligned with LANE_CLASSES.
 LANE_CLASS_SEMANTIC_RGB = [
@@ -47,7 +37,6 @@ LANE_CLASS_SEMANTIC_RGB = [
     (0, 140, 255),
     (0, 0, 255),
     (128, 128, 128),
-    (255, 0, 255),
 ]
 
 # Default interpolation density when lines have few points (used by parseAnnotations).

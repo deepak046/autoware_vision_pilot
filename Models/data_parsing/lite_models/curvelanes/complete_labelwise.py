@@ -58,7 +58,7 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help=(
             "Target class names to extract. Supports space-separated and/or comma-separated input. "
-            "Example: --classes curb_line Occluded_curb_lines or --classes curb_line,Occluded_curb_lines"
+            "Example: --classes curb_line invisible_line or --classes curb_line,invisible_line"
         ),
     )
     parser.add_argument(

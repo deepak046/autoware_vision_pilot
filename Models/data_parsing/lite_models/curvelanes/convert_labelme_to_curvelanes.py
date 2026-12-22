@@ -23,7 +23,7 @@ ROW_ANCHOR_START = 400 # 64 row anchors
 ROW_ANCHOR_END = 1080
 ROW_ANCHOR_STEP = 10
 
-# Stable 8-class taxonomy kept for compatibility/debugging.
+# Default 8-class lane taxonomy.
 LANE_CLASSES_8 = [
     "continuous_white_line",   # 0
     "continuous_yellow_line",  # 1
@@ -35,19 +35,7 @@ LANE_CLASSES_8 = [
     "invisible_line",          # 7
 ]
 
-# Stable lane taxonomy for class assignment (requested).
-LANE_CLASSES_9 = [
-    "continuous_white_line",   # 0
-    "continuous_yellow_line",  # 1
-    "dashed_white_line",       # 2
-    "double_white_lines",      # 3
-    "double_yellow_lines",     # 4
-    "curb_line",               # 5
-    "stop_line",               # 6
-    "invisible_line",          # 7
-    "Occluded_curb_lines",     # 8
-]
-
+# Secondary 3-class (ego-relative) taxonomy.
 LANE_CLASSES_3 = [
     "egoleft",
     "egoright",
@@ -69,23 +57,10 @@ LANE_8_CLASS_COLOR_BGR = {
     "invisible_line": (128, 128, 128),
 }
 
-LANE_9_CLASS_COLOR_BGR = {
-    "continuous_white_line": (240, 240, 240),
-    "continuous_yellow_line": (0, 255, 255),
-    "dashed_white_line": (200, 200, 200),
-    "double_white_lines": (220, 220, 220),
-    "double_yellow_lines": (0, 220, 255),
-    "curb_line": (0, 140, 255),
-    "stop_line": (0, 0, 255),
-    "invisible_line": (128, 128, 128),
-    "Occluded_curb_lines": (255, 0, 255),
-}
-
-
 def bgr_color_for_lane_label(label):
     key = str(label).strip()
-    if key in LANE_9_CLASS_COLOR_BGR:
-        return LANE_9_CLASS_COLOR_BGR[key]
+    if key in LANE_8_CLASS_COLOR_BGR:
+        return LANE_8_CLASS_COLOR_BGR[key]
     h = abs(hash(key))
     return (h & 255, (h >> 8) & 255, (h >> 16) & 255)
 
@@ -100,9 +75,7 @@ def _debug_overlay_text(slot, class_label):
 
 
 def build_lane_taxonomy(class_mode: int):
-    if class_mode == 9:
-        classes = list(LANE_CLASSES_9)
-    elif class_mode == 8:
+    if class_mode == 8:
         classes = list(LANE_CLASSES_8)
     elif class_mode == 3:
         classes = list(LANE_CLASSES_3)
@@ -644,7 +617,7 @@ def shapes_to_curvelanes_lines(shapes, img_width: int):
         if len(line) >= 2:
             lines.append(line)
             line_labels.append(str(label))
-            if CLASS_MODE in (8, 9):
+            if CLASS_MODE == 8:
                 key = str(label).strip()
                 fallback = ACTIVE_LANE_CLASS_TO_ID.get("invisible_line", 0)
                 cls_id = int(ACTIVE_LANE_CLASS_TO_ID.get(key, fallback))
@@ -1065,9 +1038,9 @@ def main():
                         help="Split strategy: session=legacy whole-session split, stratified=class-balanced image-level split")
     parser.add_argument("--include-stop-lines", action="store_true", default=False,
                         help="Include stop_line annotations")
-    parser.add_argument("--class-mode", type=int, choices=[3, 8, 9], default=8,
-                        help="Lane class mode: 8=legacy taxonomy without Occluded_curb_lines (default), "
-                             "9=full taxonomy with Occluded_curb_lines, 3=egoleft/egoright/other_lanes")
+    parser.add_argument("--class-mode", type=int, choices=[3, 8], default=8,
+                        help="Lane class mode: 8=lane-type taxonomy (default; unknown labels such as "
+                             "Occluded_curb_lines map to invisible_line), 3=egoleft/egoright/other_lanes")
     args = parser.parse_args()
 
     global NUM_LANES, HALF_LANES, LANE_DRAW_WIDTH, SKIP_LABELS

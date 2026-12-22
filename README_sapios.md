@@ -98,7 +98,7 @@ python Models/data_parsing/lite_models/curvelanes/convert_labelme_to_curvelanes.
 ### 2.4 Important options
 
 - `--input-dir TODO/path/to/complete_raw/`: Has all the session folders including the GoPRO images.
-- `--class-mode {3,8,9}`: lane taxonomy mode.
+- `--class-mode {3,8}`: lane taxonomy mode (default `8`; `3` = egoleft/egoright/other_lanes).
 - `--split-mode {session,stratified}`:
   - `session`: split by full sessions
   - `stratified`: class-balanced split by images

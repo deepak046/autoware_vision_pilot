@@ -29,7 +29,7 @@ Example:
     mask/000123.png
 """
 
-LANE_CLASSES_9 = [
+LANE_CLASSES_8 = [
     "continuous_white_line",
     "continuous_yellow_line",
     "dashed_white_line",
@@ -38,20 +38,8 @@ LANE_CLASSES_9 = [
     "curb_line",
     "stop_line",
     "invisible_line",
-    "Occluded_curb_lines",
 ]
-LANE_CLASS_TO_ID_9 = {name: idx for idx, name in enumerate(LANE_CLASSES_9)}
-LANE_RGB_PALETTE_9 = [
-    (240, 240, 240),
-    (0, 255, 255),
-    (200, 200, 200),
-    (220, 220, 220),
-    (0, 220, 255),
-    (0, 140, 255),
-    (0, 0, 255),
-    (128, 128, 128),
-    (255, 0, 255),
-]
+LANE_CLASS_TO_ID_8 = {name: idx for idx, name in enumerate(LANE_CLASSES_8)}
 
 class CurveLanesDataset(BaseDataset):
 
@@ -193,8 +181,8 @@ class CurveLanesDataset(BaseDataset):
 
         present_ids: Set[int] = set()
         for class_name in class_names:
-            if class_name in LANE_CLASS_TO_ID_9:
-                present_ids.add(LANE_CLASS_TO_ID_9[class_name])
+            if class_name in LANE_CLASS_TO_ID_8:
+                present_ids.add(LANE_CLASS_TO_ID_8[class_name])
             else:
                 print(
                     f"[CurveLanesDataset] WARNING: Unknown lane class '{class_name}' "
@@ -214,7 +202,7 @@ class CurveLanesDataset(BaseDataset):
         No multiplicative stacking is used when multiple rare classes are present.
 
         Args:
-            class_weights: Class->weight dictionary. Keys should follow `LANE_CLASSES_9`.
+            class_weights: Class->weight dictionary. Keys should follow `LANE_CLASSES_8`.
             min_weight: Default/floor weight for images where no configured class is found.
 
         Returns:
@@ -225,7 +213,7 @@ class CurveLanesDataset(BaseDataset):
 
         raw_weights: Dict[int, float] = {}
         for class_name, weight in class_weights.items():
-            if class_name not in LANE_CLASS_TO_ID_9:
+            if class_name not in LANE_CLASS_TO_ID_8:
                 print(
                     f"[CurveLanesDataset] WARNING: Unknown class '{class_name}' in class_weights; skipping."
                 )
@@ -236,12 +224,12 @@ class CurveLanesDataset(BaseDataset):
                     f"[CurveLanesDataset] WARNING: Non-positive weight for '{class_name}' ({weight_value}); skipping."
                 )
                 continue
-            raw_weights[LANE_CLASS_TO_ID_9[class_name]] = weight_value
+            raw_weights[LANE_CLASS_TO_ID_8[class_name]] = weight_value
 
         if not raw_weights:
             raise ValueError(
                 "[CurveLanesDataset] No valid class weights provided. "
-                "Expected keys from 9-class taxonomy with positive values."
+                "Expected keys from 8-class taxonomy with positive values."
             )
 
         weight_sum = float(sum(raw_weights.values()))
@@ -268,7 +256,7 @@ class CurveLanesDataset(BaseDataset):
             sample_weights.append(sample_weight)
 
             for class_id in present_ids:
-                per_class_presence[LANE_CLASSES_9[class_id]] += 1
+                per_class_presence[LANE_CLASSES_8[class_id]] += 1
 
         print(
             f"[CurveLanesDataset] Weighted sampling metadata ready: {len(sample_weights)} samples."
@@ -277,7 +265,7 @@ class CurveLanesDataset(BaseDataset):
             f"[CurveLanesDataset] Present-class coverage: "
             + ", ".join(
                 f"{class_name}={per_class_presence.get(class_name, 0)}"
-                for class_name in LANE_CLASSES_9
+                for class_name in LANE_CLASSES_8
             )
         )
         return sample_weights
