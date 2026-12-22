@@ -42,7 +42,6 @@ There are several directories for downloading, but the necessary data is in:
     - `bdd100k_lane_labels_trainval/.../colormaps/`
         - Red area: Ego lane
         - Blue area: other lanes
-    ![drivable_area_preview](../../../Media/BDD100k_drivable_area_preview.png)
 
 ## Workflow
 

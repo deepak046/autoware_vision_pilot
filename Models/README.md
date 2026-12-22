@@ -1,5 +1,3 @@
-![SceneSeg GIF](../Media/SceneSeg_GIF.gif) ![Scene3D GIF](../Media/Scene3D_GIF.gif) ![DomainSeg GIF 2](../Media/DomainSeg_GIF_2.gif) ![AutoSpeed GIF](../Media/AutoSpeed_GIF.gif) ![EgoLanes GIF](../Media/EgoLanes_GIF.gif) 
-
 ## [model_library](./model_library/)
 To learn more about our open-source models and to download the free pre-trained model weights, please open the [model library folder](./model_library/), where you will find various open-source models for different tasks, ranging from object detection to semantic segmentation. We also share benchmark results of the models on open-source datasets.
 

@@ -1,7 +1,5 @@
 # Quanty - ONNX Model Quantization and Benchmarking Tools
 
-![Quanty GIF](../../Media/Quanty_GIF.gif) ![Quanty GIF 2](../../Media/Quanty_GIF_2.gif)
-
 This folder provides comprehensive tools for ONNX model optimization and performance analysis using Quantization-Aware Training (QAT):
 
 1. `quantize_model_sceneseg.py`: Performs QAT training and converts FP32 models to optimized INT8 versions

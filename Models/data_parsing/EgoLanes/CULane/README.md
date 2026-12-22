@@ -11,8 +11,6 @@ CULane is a large-scale lane detection dataset specifically designed for autonom
 - Polyfitted BEV projections
 - Reprojected lane visualizations
 
-![alt text](../../../Media/CULane_dataset_preview.png)
-
 ---
 
 ## 1. CULane raw dataset processing (`process_culane.py`)
